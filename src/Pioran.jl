@@ -15,6 +15,7 @@ using LoopVectorization
 using Tonari
 using CairoMakie
 using LombScargle
+using ChainRulesCore
 
 export SHO, Celerite, Exp, CARMA
 export SingleBendingPowerLaw, DoubleBendingPowerLaw, PowerLaw, Lorentzian, QPO, approx
@@ -31,6 +32,7 @@ include("Exp.jl")
 include("psd.jl")
 include("CARMA.jl")
 include("celerite_solver.jl")
+include("celerite_solver_gradient.jl")
 include("direct_solver.jl")
 include("scalable_GP.jl")
 include("utils.jl")
