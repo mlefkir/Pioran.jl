@@ -29,22 +29,18 @@ It appears to be faster than the SumOfSemiSeparable model but more restrictive a
 the covariance functions must all be celerite.
 
 Constructor:
-    SumOfCelerite(cov::StructArray{Celerite}(a,b,c,d))
+    SumOfCelerite(cov::Vector{Celerite}(a,b,c,d))
     SumOfCelerite(a, b, c, d)
 """
-struct SumOfCelerite{Tcov <: StructArray{<:SemiSeparable}} <: SumOfTerms
+struct SumOfCelerite{Tcov <: Vector{<:SemiSeparable}} <: SumOfTerms
     cov::Tcov
     a::AbstractVector
     b::AbstractVector
     c::AbstractVector
     d::AbstractVector
 
-    function SumOfCelerite(cov::Tcov) where {Tcov <: StructArray{<:SemiSeparable}}
-        return new{Tcov}(cov, cov.a, cov.b, cov.c, cov.d)
-    end
-
     function SumOfCelerite(a::AbstractVector, b::AbstractVector, c::AbstractVector, d::AbstractVector)
-        return new{StructArray{<:SemiSeparable}}(StructArray{Celerite}((a, b, c, d)), a, b, c, d)
+        return new{Vector{<:SemiSeparable}}(Celerite.(a, b, c, d), a, b, c, d)
     end
 end
 

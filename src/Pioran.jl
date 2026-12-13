@@ -10,7 +10,6 @@ using DelimitedFiles
 using StatsBase
 using ProgressMeter
 using Polynomials
-using StructArrays
 using LoopVectorization
 using Tonari
 using CairoMakie
@@ -32,7 +31,7 @@ include("Exp.jl")
 include("psd.jl")
 include("CARMA.jl")
 include("celerite_solver.jl")
-include("celerite_solver_gradient.jl")
+#include("celerite_solver_gradient.jl")
 include("direct_solver.jl")
 include("scalable_GP.jl")
 include("utils.jl")
