@@ -8,7 +8,6 @@ U,V are the rank-R matrices, D is the diagonal matrix and ϕ is the matrix of th
 
 See [Foreman-Mackey et al. (2017)](https://ui.adsabs.harvard.edu/abs/2017AJ....154..220F) for more details.
 """
-
 @inline function init_semi_separable!(
         a::AbstractVector, b::AbstractVector, c::AbstractVector,
         d::AbstractVector, τ::AbstractVector, σ2::AbstractVector, V::AbstractMatrix,

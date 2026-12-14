@@ -14,6 +14,7 @@ using LoopVectorization
 using Tonari
 using CairoMakie
 using LombScargle
+using Mooncake
 using ChainRulesCore
 
 export SHO, Celerite, Exp, CARMA
@@ -31,7 +32,8 @@ include("Exp.jl")
 include("psd.jl")
 include("CARMA.jl")
 include("celerite_solver.jl")
-#include("celerite_solver_gradient.jl")
+include("celerite_solver_reverse.jl")
+include("celerite_solver_rrules.jl")
 include("direct_solver.jl")
 include("scalable_GP.jl")
 include("utils.jl")
