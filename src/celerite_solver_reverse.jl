@@ -48,14 +48,24 @@ function Workspace(T::Type, J::Int, N::Int)
     )
 end
 
-function reverse_full!(U, V, P, Ȳ, D, z, F, G, Ū, V̄, P̄, W̄, S_n_ws, ā, Ū1, P̄1)
+function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, Ȳ::AbstractVector{T}, D::AbstractVector{T}, z::AbstractVector{T}, F::AbstractMatrix{T}, G::AbstractMatrix{T}, Ū::AbstractMatrix{T}, V̄::AbstractMatrix{T}, P̄::AbstractMatrix{T}, W̄::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, ā::AbstractVector{T}, Ū1::AbstractMatrix{T}, P̄1::AbstractMatrix{T}, t, a, b, c, d) where T
     # init matrix
     R, N = size(U)
+    J = R÷2
     S̄ = Matrix{Float64}(undef, R, R)
     Ḡ = zeros(R)
 
+    # gradients
+    grad_a = Vector{T}(undef, J)
+    grad_b = Vector{T}(undef, J)
+    grad_c = Vector{T}(undef, J)
+    grad_d = Vector{T}(undef, J)
+    grad_t = Vector{T}(undef, N)
+    grad_y = Vector{T}(undef, N)
 
     @inbounds for n in 1:(N-1)
+        grad_y[n] = z[n]
+        grad_t[n] = 0. # initialise gradients
         @inbounds for j in 1:R
             V̄[j, n] = -P[j, n] * G[j, n] * Ȳ[n]
             z[n] += V[j, n] * P[j, n] * G[j, n]
@@ -69,9 +79,9 @@ function reverse_full!(U, V, P, Ȳ, D, z, F, G, Ū, V̄, P̄, W̄, S_n_ws, ā
         Ȳ[n] /= D[n]
         ā[n] -= Ȳ[n] * z[n]
     end
-
     @inbounds for j in 1:R
         Ū[j, 1] = V̄[j, N] = Ḡ[j] = 0
+        grad_a[j]=grad_b[j]=grad_c[j]=grad_d[j] = 0
         @inbounds for k in 1:R
             S̄[j, k] = 0
         end
@@ -80,6 +90,7 @@ function reverse_full!(U, V, P, Ȳ, D, z, F, G, Ū, V̄, P̄, W̄, S_n_ws, ā
     ā[N] -= Ȳ[N] * z[N]
 
     @inbounds for n in N:-1:2
+        tn = t[n]
         @inbounds for j in 1:R
             Ū[j, n] += -P[j, n-1] * F[j, n] * Ȳ[n]
             Ḡ[j] -= U[j, n] * Ȳ[n]
@@ -131,13 +142,52 @@ function reverse_full!(U, V, P, Ȳ, D, z, F, G, Ū, V̄, P̄, W̄, S_n_ws, ā
                 S̄[j, k] *= P[j, n-1] * P[k, n-1]
             end
         end
-    end
 
+
+        @inbounds for j in 1:J
+            oj = 2j - 1
+            ej = 2j
+            co = cos(d[j] * tn)
+            si = sin(d[j] * tn)
+
+            # accum
+            grad_a[j] += (Ū[oj, n]+Ū1[oj, n]) * co + (Ū[ej, n]+Ū1[ej, n]) * si + ā[n]
+            grad_b[j] += (Ū[oj, n]+Ū1[oj, n]) * si - (Ū[ej, n]+Ū1[ej,n]) * co
+
+            grad_d[j] += (Ū[oj, n]+Ū1[oj, n]) * (-a[j]*si + b[j]*co) * tn + (Ū[ej, n]+Ū1[ej, n]) * (a[j]*co + b[j]*si) * tn + W̄[oj, n] * (-si * tn) + W̄[ej, n] * (co * tn)
+
+            if n<N
+                dt = t[n+1] - t[n]
+                grad_c[j] += (P̄[oj, n]+P̄1[oj, n]) * (-dt * P[oj, n]) + (P̄[ej, n] + P̄1[ej, n]) * (-dt * P[ej, n])
+            end
+
+        end
+    end
     @inbounds for j in 1:R
         Ū1[j, 1] = 0
         ā[1] -= V[j, 1] * W̄[j, 1]
     end
+    for j in 1:J
+        grad_a[j] += ā[1]
+        tn = t[1]
+        n = 1
+        oj = 2j - 1
+        ej = 2j
+        co = cos(d[j] * tn)
+        si = sin(d[j] * tn)
 
+        # accum
+
+        grad_d[j] += (Ū[oj, n]+Ū1[oj, n]) * (-a[j]*si + b[j]*co) * tn + (Ū[ej, n]+Ū1[ej, n]) * (a[j]*co + b[j]*si) * tn + W̄[oj, n] * (-si * tn) + W̄[ej, n] * (co * tn)
+
+        # grad c
+        n = 1
+        dt = t[n+1] - t[n]
+        grad_c[j] += (P̄[oj, n]+P̄1[oj, n]) * (-dt * P[oj, n]) + (P̄[ej, n] + P̄1[ej, n]) * (-dt * P[ej, n])
+
+    end
+
+    return grad_a, grad_b, grad_c, grad_d
 
 end
 
@@ -150,7 +200,7 @@ function reverse_pass(a, b, c, d, t, y, σ2)
     # Forward pass
     # forward_pass!(,   , a, b, c, d, t, y, σ2)
 
-    ℒ= forward_full!(ws.U, ws.V, ws.ϕ, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t,y, σ2)
+    ℒ = forward_full!(ws.U, ws.V, ws.ϕ, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2)
 
     z_saved = copy(ws.z)
 
@@ -159,7 +209,7 @@ function reverse_pass(a, b, c, d, t, y, σ2)
     ws.Ȳ .= y
     ws.ā .= ws.D .\ one(T)  # 1./D
 
-    reverse_full!(ws.U, ws.V, ws.ϕ, ws.Ȳ, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.W̄, ws.P̄, ws.V̄, ws.S_n_ws, ws.ā, ws.Ū1, ws.P̄1)
+    grad_a1, grad_b1, grad_c1, grad_d1 = reverse_full!(ws.U, ws.V, ws.ϕ, ws.Ȳ, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.W̄, ws.P̄, ws.V̄, ws.S_n_ws, ws.ā, ws.Ū1, ws.P̄1, t, a, b, c, d)
 
     # Accumulate
     ws.Ū .+= ws.Ū1
@@ -175,6 +225,8 @@ function reverse_pass(a, b, c, d, t, y, σ2)
 
     # Gradient w.r.t y: direct term z + gradient through solve (Ȳ)
     grad_y .= ws.Ȳ .+ z_saved
+    # println("diff y:", extrema(grad_y1.-grad_y))
+
 
     sumabar = sum(ws.ā)
 
@@ -239,10 +291,15 @@ function reverse_pass(a, b, c, d, t, y, σ2)
         # Note: grad_t[N] already gets contribution from ϕ[N-1] in the loop above (when n=N-1)
     end
 
+    println("diff a:", extrema(grad_a1 .- grad_a))
+    println("diff b:", extrema(grad_b1 .- grad_b))
+    println("diff c:", extrema(grad_c1 .- grad_c))
+    println("diff d:", extrema(grad_d1 .- grad_d))
+
     return ℒ, -0.5*grad_a, -0.5*grad_b, -0.5*grad_c, -0.5*grad_d, -0.5*grad_t, -0.5*grad_y
 end
 
-function forward_full!(U, V, ϕ, D, S_n, S_n_ws,z, f, g, G_ws, F_ws, a, b, c, d, τ,y, σ2)
+function forward_full!(U, V, ϕ, D, S_n, S_n_ws, z, f, g, G_ws, F_ws, a, b, c, d, τ, y, σ2)
     suma = sum(a)
 
     J::Int64 = length(a)
@@ -342,12 +399,12 @@ function forward_full!(U, V, ϕ, D, S_n, S_n_ws,z, f, g, G_ws, F_ws, a, b, c, d,
         𝓛 += log(dn)
 
         s = 0.0
-        z_p = z[n - 1]
+        z_p = z[n-1]
         # update V ( which is W in the paper )
         @inbounds for j in 1:R
             V[j, n] /= dn
-            F_ws[j,n] = (gp[j] + V[j, n - 1] * z_p)
-            f[j] =F_ws[j,n] * ϕ[j, n - 1]
+            F_ws[j, n] = (gp[j] + V[j, n-1] * z_p)
+            f[j] = F_ws[j, n] * ϕ[j, n-1]
             s += U[j, n] * f[j]
         end
         gp = f
@@ -361,12 +418,12 @@ function forward_full!(U, V, ϕ, D, S_n, S_n_ws,z, f, g, G_ws, F_ws, a, b, c, d,
 
     # backward substitution
     z[N] /= D[N]
-    @inbounds for n in (N - 1):-1:1
+    @inbounds for n in (N-1):-1:1
         s = 0.0
-        zn = z[n + 1]
+        zn = z[n+1]
         @inbounds for j in 1:R
-            G_ws[j,n] = (gp[j] + U[j, n + 1] * zn)
-            g[j] = G_ws[j,n] * ϕ[j, n]
+            G_ws[j, n] = (gp[j] + U[j, n+1] * zn)
+            g[j] = G_ws[j, n] * ϕ[j, n]
             s += V[j, n] * g[j]
         end
         gp = g
