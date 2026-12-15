@@ -17,8 +17,8 @@ struct Workspace{T}
     W̄::Matrix{T}
     P̄::Matrix{T}
     Ū1::Matrix{T}
-    P̄1::Matrix{T}
-    V̄::Matrix{T}
+    # P̄1::Matrix{T}
+    # V̄::Matrix{T}
     ā::Vector{T}
 end
 
@@ -42,13 +42,13 @@ function Workspace(T::Type, J::Int, N::Int)
         Matrix{T}(undef, R, N),      # W̄
         Matrix{T}(undef, R, N-1),    # P̄
         Matrix{T}(undef, R, N),      # Ū1
-        Matrix{T}(undef, R, N-1),    # P̄1
-        Matrix{T}(undef, R, N),      # V̄
+        # Matrix{T}(undef, R, N-1),    # P̄1
+        # Matrix{T}(undef, R, N),      # V̄
         Vector{T}(undef, N)          # ā
     )
 end
 
-function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, Ȳ::AbstractVector{T}, D::AbstractVector{T}, z::AbstractVector{T}, F::AbstractMatrix{T}, G::AbstractMatrix{T}, Ū::AbstractMatrix{T}, V̄::AbstractMatrix{T}, P̄::AbstractMatrix{T}, W̄::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, ā::AbstractVector{T}, Ū1::AbstractMatrix{T}, P̄1::AbstractMatrix{T}, t, a, b, c, d) where T
+function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, Ȳ::AbstractVector{T}, D::AbstractVector{T}, z::AbstractVector{T}, F::AbstractMatrix{T}, G::AbstractMatrix{T}, Ū::AbstractMatrix{T}, P̄::AbstractMatrix{T}, W̄::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, ā::AbstractVector{T}, Ū1::AbstractMatrix{T}, t, a, b, c, d) where T
     # init matrix
     R, N = size(U)
     J = R÷2
@@ -67,7 +67,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
         grad_y[n] = z[n]
         grad_t[n] = 0. # initialise gradients
         @inbounds for j in 1:R
-            V̄[j, n] = -P[j, n] * G[j, n] * Ȳ[n]
+            W̄[j, n] = -P[j, n] * G[j, n] * Ȳ[n]
             z[n] += V[j, n] * P[j, n] * G[j, n]
             Ḡ[j] -= V[j, n] * Ȳ[n]
             P̄[j, n] = G[j, n] * Ḡ[j]
@@ -80,7 +80,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
         ā[n] -= Ȳ[n] * z[n]
     end
     @inbounds for j in 1:R
-        Ū[j, 1] = V̄[j, N] = Ḡ[j] = 0
+        Ū[j, 1] = W̄[j, N] = Ḡ[j] = 0
         grad_a[j]=grad_b[j]=grad_c[j]=grad_d[j] = 0
         @inbounds for k in 1:R
             S̄[j, k] = 0
@@ -96,12 +96,12 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             Ḡ[j] -= U[j, n] * Ȳ[n]
             P̄[j, n-1] += F[j, n] * Ḡ[j]
             Ḡ[j] = P[j, n-1] * Ḡ[j]
-            V̄[j, n-1] += Ḡ[j] * z[n-1] * D[n-1]
+            W̄[j, n-1] += Ḡ[j] * z[n-1] * D[n-1]
             Ȳ[n-1] += V[j, n-1] * Ḡ[j]
 
-            W̄[j, n-1] = V̄[j, n-1]
+            # W̄[j, n-1] = V̄[j, n-1]
             if n == N
-                W̄[j, N] = V̄[j, N]
+                # W̄[j, N] = V̄[j, N]
                 W̄[j, N] /= D[N]
             end
             ā[n] -= V[j, n] * W̄[j, n]  #1
@@ -132,7 +132,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
                 acc_a += Sjk * Pk * Pj * vk
                 acc_V += (Sjk + Skj) * vk * Pk * Pj
             end
-            P̄1[j, n-1] = acc_P
+            P̄[j, n-1] += acc_P
             ā[n-1] += vnj * acc_a
             W̄[j, n-1] = W̄[j, n-1] / D[n-1] + acc_V
         end
@@ -158,7 +158,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
 
             if n<N
                 dt = t[n+1] - t[n]
-                grad_c[j] += (P̄[oj, n]+P̄1[oj, n]) * (-dt * P[oj, n]) + (P̄[ej, n] + P̄1[ej, n]) * (-dt * P[ej, n])
+                grad_c[j] += (P̄[oj, n]) * (-dt * P[oj, n]) + (P̄[ej, n] ) * (-dt * P[ej, n])
             end
 
         end
@@ -183,7 +183,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
         # grad c
         n = 1
         dt = t[n+1] - t[n]
-        grad_c[j] += (P̄[oj, n]+P̄1[oj, n]) * (-dt * P[oj, n]) + (P̄[ej, n] + P̄1[ej, n]) * (-dt * P[ej, n])
+        grad_c[j] += (P̄[oj, n]) * (-dt * P[oj, n]) + (P̄[ej, n] ) * (-dt * P[ej, n])
 
     end
 
@@ -209,11 +209,10 @@ function reverse_pass(a, b, c, d, t, y, σ2)
     ws.Ȳ .= y
     ws.ā .= ws.D .\ one(T)  # 1./D
 
-    grad_a1, grad_b1, grad_c1, grad_d1 = reverse_full!(ws.U, ws.V, ws.ϕ, ws.Ȳ, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.W̄, ws.P̄, ws.V̄, ws.S_n_ws, ws.ā, ws.Ū1, ws.P̄1, t, a, b, c, d)
-
+    grad_a1, grad_b1, grad_c1, grad_d1 = reverse_full!(ws.U, ws.V, ws.ϕ, ws.Ȳ, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, ws.ā, ws.Ū1, t, a, b, c, d)
     # Accumulate
     ws.Ū .+= ws.Ū1
-    ws.P̄ .+= ws.P̄1
+    # ws.P̄ .+= ws.P̄1
 
     # Convert to gradients
     grad_a = Vector{T}(undef, J)
@@ -243,7 +242,7 @@ function reverse_pass(a, b, c, d, t, y, σ2)
             grad_b[j] += ws.Ū[oj, n] * si - ws.Ū[ej, n] * co
 
             grad_d[j] += ws.Ū[oj, n] * (-a[j]*si + b[j]*co) * tn + ws.Ū[ej, n] * (a[j]*co + b[j]*si) * tn +
-                ws.V̄[oj, n] * (-si * tn) + ws.V̄[ej, n] * (co * tn)
+                ws.W̄[oj, n] * (-si * tn) + ws.W̄[ej, n] * (co * tn)
 
             dt = t[n+1] - t[n]
             grad_c[j] += ws.P̄[oj, n] * (-dt * ws.ϕ[oj, n]) + ws.P̄[ej, n] * (-dt * ws.ϕ[ej, n])
@@ -261,7 +260,7 @@ function reverse_pass(a, b, c, d, t, y, σ2)
             V_oj = co
             V_ej = si
             grad_t[n] += djn * (-ws.Ū[oj, n] * U_ej + ws.Ū[ej, n] * U_oj -
-                ws.V̄[oj, n] * V_ej + ws.V̄[ej, n] * V_oj)
+                ws.W̄[oj, n] * V_ej + ws.W̄[ej, n] * V_oj)
 
             # grad_t from ϕ[n] = exp(-c*(t[n+1]-t[n]))
             # ∂ϕ[n]/∂t[n] = +c*ϕ[n], ∂ϕ[n]/∂t[n+1] = -c*ϕ[n]
@@ -277,7 +276,7 @@ function reverse_pass(a, b, c, d, t, y, σ2)
         grad_a[j] += ws.Ū[oj, n] * co + ws.Ū[ej, n] * si
         grad_b[j] += ws.Ū[oj, n] * si - ws.Ū[ej, n] * co
         grad_d[j] += ws.Ū[oj, n] * (-a[j]*si + b[j]*co) * tn + ws.Ū[ej, n] * (a[j]*co + b[j]*si) * tn +
-            ws.V̄[oj, n] * (-si * tn) + ws.V̄[ej, n] * (co * tn)
+            ws.W̄[oj, n] * (-si * tn) + ws.W̄[ej, n] * (co * tn)
 
         # grad_t from U and V at n=N
         djn = d[j]
@@ -286,7 +285,7 @@ function reverse_pass(a, b, c, d, t, y, σ2)
         V_oj = co
         V_ej = si
         grad_t[n] += djn * (-ws.Ū[oj, n] * U_ej + ws.Ū[ej, n] * U_oj -
-            ws.V̄[oj, n] * V_ej + ws.V̄[ej, n] * V_oj)
+            ws.W̄[oj, n] * V_ej + ws.W̄[ej, n] * V_oj)
 
         # Note: grad_t[N] already gets contribution from ϕ[N-1] in the loop above (when n=N-1)
     end
