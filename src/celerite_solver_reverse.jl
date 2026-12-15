@@ -68,7 +68,7 @@ function solve_celerite_rev!(U, V, P, Ȳ, D̄, D, z, F, G, Ū, W̄, P̄)
     end
 
     @inbounds for j in 1:R
-        Ū[j, 1] = W̄[j, N] =Ḡ[j] =0
+        Ū[j, 1] = W̄[j, N] = Ḡ[j] = 0
     end
     Ȳ[N] /= D[N]
     D̄[N] -= Ȳ[N] * z[N]
@@ -80,7 +80,7 @@ function solve_celerite_rev!(U, V, P, Ȳ, D̄, D, z, F, G, Ū, W̄, P̄)
             P̄[j, n-1] += F[j, n] * Ḡ[j]
             Ḡ[j] = P[j, n-1] * Ḡ[j]
             W̄[j, n-1] += Ḡ[j] * z[n-1] * D[n-1]
-            Ȳ[n-1] += V[j, n-1]* Ḡ[j]
+            Ȳ[n-1] += V[j, n-1] * Ḡ[j]
         end
     end
 end
@@ -90,65 +90,62 @@ function factor_celerite_rev!(U, P, V, V̄, S_n_ws, ā, D, Ū1, P̄1)
     S̄ = zeros(R, R)
 
     # V̄ ./= D' (broadcast across columns)
-    @inbounds for n in 1:N, j in 1:R
-        V̄[j, n] = V̄[j, n] / D[n]
+    # Ū1[:, n] = - diagm(p) * S_n_ws[:, :, n] * diagm(p) * (V̄[:, n] + 2 * ā[n] * U[:, n])
+    # = -p[j] * sum_k S_n_ws[j,k] * p[k] * (V̄[k] + 2*ā*U[k])
+    # S̄ -= (V̄[:, n] + ā[n] * U[:, n]) * U[:, n]'
+    # P̄1[:, n-1] = diag(S̄ * diagm(p) * S_n_ws[:, :, n] + S_n_ws[:, :, n]' * diagm(p) * S̄)
+    # S̄ = diagm(p) * S̄ * diagm(p)
+    # ā[n-1] += dot(V[:, n-1], S̄ * V[:, n-1])
+    # V̄[:, n-1] += (S̄ + S̄') * V[:, n-1]
+    # @inbounds for n in 1:N,
+
+    for j in 1:R
+        V̄[j, N] /= D[N]
     end
+    # V̄[:, N] /= D[N]
     @inbounds for n in N:-1:2
 
+        # 1
         @inbounds for j in 1:R
-            ā[n] -= V[j, n] * V̄[j, n]
+            ā[n] -= V[j, n] * V̄[j, n] #=  =#
         end
-        # Ū1[:, n] = - diagm(p) * S_n_ws[:, :, n] * diagm(p) * (V̄[:, n] + 2 * ā[n] * U[:, n])
-        # = -p[j] * sum_k S_n_ws[j,k] * p[k] * (V̄[k] + 2*ā*U[k])
+
+        # 2
         @inbounds for j in 1:R
             acc = 0.0
+            val = V̄[j, n] + ā[n] * U[j, n]
             @inbounds for k in 1:R
                 acc += S_n_ws[j, k, n] * P[k, n-1] * (V̄[k, n] + 2 * ā[n] * U[k, n])
+                S̄[j, k] -= val * U[k, n]
             end
             Ū1[j, n] = -P[j, n-1] * acc
         end
 
-        # S̄ -= (V̄[:, n] + ā[n] * U[:, n]) * U[:, n]'
+        # 3
         @inbounds for j in 1:R
-            val = V̄[j, n] + ā[n] * U[j, n]
+            acc_P = 0.0
+            acc_a = 0.0
+            acc_V = 0.0
+            Pj = P[j, n-1]
+            vnj = V[j, n-1]
             @inbounds for k in 1:R
-                S̄[j, k] -= val * U[k, n]
+                Sjk = S̄[j, k]
+                Skj = S̄[k, j]
+                Pk = P[k, n-1]
+                vk = V[k, n-1]
+                acc_P += Sjk * Pk * S_n_ws[k, j, n] + S_n_ws[j, k, n] * Pk * Skj
+                acc_a += Sjk * Pk * Pj * vk
+                acc_V += (Sjk + Skj) * vk * Pk * Pj
             end
+            P̄1[j, n-1] = acc_P
+            ā[n-1] += vnj * acc_a
+            V̄[j, n-1] = V̄[j, n-1] / D[n-1] + acc_V
         end
 
-        # P̄1[:, n-1] = diag(S̄ * diagm(p) * S_n_ws[:, :, n] + S_n_ws[:, :, n]' * diagm(p) * S̄)
-        @inbounds for j in 1:R
-            acc = 0.0
-            @inbounds for k in 1:R
-                acc += S̄[j, k] * P[k, n-1] * S_n_ws[k, j, n]
-                acc += S_n_ws[j, k, n] * P[k, n-1] * S̄[k, j]
-            end
-            P̄1[j, n-1] = acc
-        end
-
-        # S̄ = diagm(p) * S̄ * diagm(p)
         @inbounds for j in 1:R
             @inbounds for k in 1:R
                 S̄[j, k] *= P[j, n-1] * P[k, n-1]
             end
-        end
-
-        # ā[n-1] += dot(V[:, n-1], S̄ * V[:, n-1])
-        @inbounds for j in 1:R
-            acc = 0.0
-            @inbounds for k in 1:R
-                acc += S̄[j, k] * V[k, n-1]
-            end
-            ā[n-1] += V[j, n-1] * acc
-        end
-
-        # V̄[:, n-1] += (S̄ + S̄') * V[:, n-1]
-        @inbounds for j in 1:R
-            acc = 0.0
-            @inbounds for k in 1:R
-                acc += (S̄[j, k] + S̄[k, j]) * V[k, n-1]
-            end
-            V̄[j, n-1] += acc
         end
     end
 
@@ -156,6 +153,96 @@ function factor_celerite_rev!(U, P, V, V̄, S_n_ws, ā, D, Ū1, P̄1)
         Ū1[j, 1] = 0
         ā[1] -= V[j, 1] * V̄[j, 1]
     end
+end
+
+function reverse_full!(U, V, P, Ȳ, D, z, F, G, Ū, V̄, P̄, W̄, S_n_ws, ā, Ū1, P̄1)
+    R, N = size(U)
+    S̄ = zeros(R, R)
+    Ḡ = zeros(R)
+
+    @inbounds for n in 1:(N-1)
+        @inbounds for j in 1:R
+            V̄[j, n] = -P[j, n] * G[j, n] * Ȳ[n]
+            z[n] += V[j, n] * P[j, n] * G[j, n]
+            Ḡ[j] -= V[j, n] * Ȳ[n]
+            P̄[j, n] = G[j, n] * Ḡ[j]
+            Ḡ[j] = P[j, n] * Ḡ[j]
+            Ū[j, n+1] = Ḡ[j] * z[n+1]
+            Ȳ[n+1] += U[j, n+1]*Ḡ[j]
+        end
+
+        Ȳ[n] /= D[n]
+        ā[n] -= Ȳ[n] * z[n]
+    end
+
+    @inbounds for j in 1:R
+        Ū[j, 1] = V̄[j, N] = Ḡ[j] = 0
+    end
+    Ȳ[N] /= D[N]
+    ā[N] -= Ȳ[N] * z[N]
+
+    @inbounds for n in N:-1:2
+        @inbounds for j in 1:R
+            Ū[j, n] += -P[j, n-1] * F[j, n] * Ȳ[n]
+            Ḡ[j] -= U[j, n] * Ȳ[n]
+            P̄[j, n-1] += F[j, n] * Ḡ[j]
+            Ḡ[j] = P[j, n-1] * Ḡ[j]
+            V̄[j, n-1] += Ḡ[j] * z[n-1] * D[n-1]
+            Ȳ[n-1] += V[j, n-1] * Ḡ[j]
+
+            W̄[j, n-1] = V̄[j, n-1]
+            if n == N
+                W̄[j, N] /= D[N]
+            end
+#1
+            ā[n] -= V[j, n] * W̄[j, n] #=  =#
+        end
+
+        # 2
+        @inbounds for j in 1:R
+            acc = 0.0
+            val = W̄[j, n] + ā[n] * U[j, n]
+            @inbounds for k in 1:R
+                acc += S_n_ws[j, k, n] * P[k, n-1] * (W̄[k, n] + 2 * ā[n] * U[k, n])
+                S̄[j, k] -= val * U[k, n]
+            end
+            Ū1[j, n] = -P[j, n-1] * acc
+        end
+
+        # 3
+        @inbounds for j in 1:R
+            acc_P = 0.0
+            acc_a = 0.0
+            acc_V = 0.0
+            Pj = P[j, n-1]
+            vnj = V[j, n-1]
+            @inbounds for k in 1:R
+                Sjk = S̄[j, k]
+                Skj = S̄[k, j]
+                Pk = P[k, n-1]
+                vk = V[k, n-1]
+                acc_P += Sjk * Pk * S_n_ws[k, j, n] + S_n_ws[j, k, n] * Pk * Skj
+                acc_a += Sjk * Pk * Pj * vk
+                acc_V += (Sjk + Skj) * vk * Pk * Pj
+            end
+            P̄1[j, n-1] = acc_P
+            ā[n-1] += vnj * acc_a
+            W̄[j, n-1] = W̄[j, n-1] / D[n-1] + acc_V
+        end
+
+        @inbounds for j in 1:R
+            @inbounds for k in 1:R
+                S̄[j, k] *= P[j, n-1] * P[k, n-1]
+            end
+        end
+    end
+
+    @inbounds for j in 1:R
+        Ū1[j, 1] = 0
+        ā[1] -= V[j, 1] * W̄[j, 1]
+    end
+
+
 end
 
 function reverse_pass(a, b, c, d, t, y, σ2)
@@ -169,26 +256,29 @@ function reverse_pass(a, b, c, d, t, y, σ2)
 
     z_saved = copy(ws.z)
 
-    ℒ = -.5*( sum(log.(ws.D)) + y'ws.z+N*log(2π))
+    ℒ = -0.5*(sum(log.(ws.D)) + y'ws.z + N*log(2π))
 
     # Adjoint initialization
     ws.Ȳ .= y
     ws.ā .= ws.D .\ one(T)  # 1./D
 
     # Reverse solve
-    solve_celerite_rev!(ws.U, ws.V, ws.ϕ, ws.Ȳ, ws.ā, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.W̄, ws.P̄)
+    # solve_celerite_rev!(ws.U, ws.V, ws.ϕ, ws.Ȳ, ws.ā, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.W̄, ws.P̄)
 
-    ws.V̄ .= ws.W̄
+    # ws.V̄ .= copy(ws.W̄)
 
-    # Reverse factor
-    factor_celerite_rev!(ws.U, ws.ϕ, ws.V, ws.V̄, ws.S_n_ws, ws.ā, ws.D, ws.Ū1, ws.P̄1)
+    # # Reverse factor
+    # factor_celerite_rev!(ws.U, ws.ϕ, ws.V, ws.V̄, ws.S_n_ws, ws.ā, ws.D, ws.Ū1, ws.P̄1)
+
+
+    reverse_full!(ws.U, ws.V, ws.ϕ, ws.Ȳ, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.W̄, ws.P̄, ws.V̄, ws.S_n_ws, ws.ā, ws.Ū1, ws.P̄1)
 
     # Accumulate
     ws.Ū .+= ws.Ū1
     ws.P̄ .+= ws.P̄1
 
     # Convert to gradients
-     grad_a = Vector{T}(undef, J)
+    grad_a = Vector{T}(undef, J)
     grad_b = zeros(T, J)
     grad_c = zeros(T, J)
     grad_d = zeros(T, J)
@@ -213,7 +303,7 @@ function reverse_pass(a, b, c, d, t, y, σ2)
             grad_b[j] += ws.Ū[oj, n] * si - ws.Ū[ej, n] * co
 
             grad_d[j] += ws.Ū[oj, n] * (-a[j]*si + b[j]*co) * tn + ws.Ū[ej, n] * (a[j]*co + b[j]*si) * tn +
-                         ws.V̄[oj, n] * (-si * tn) + ws.V̄[ej, n] * (co * tn)
+                ws.V̄[oj, n] * (-si * tn) + ws.V̄[ej, n] * (co * tn)
 
             dt = t[n+1] - t[n]
             grad_c[j] += ws.P̄[oj, n] * (-dt * ws.ϕ[oj, n]) + ws.P̄[ej, n] * (-dt * ws.ϕ[ej, n])
@@ -231,12 +321,12 @@ function reverse_pass(a, b, c, d, t, y, σ2)
             V_oj = co
             V_ej = si
             grad_t[n] += djn * (-ws.Ū[oj, n] * U_ej + ws.Ū[ej, n] * U_oj -
-                                 ws.V̄[oj, n] * V_ej + ws.V̄[ej, n] * V_oj)
+                ws.V̄[oj, n] * V_ej + ws.V̄[ej, n] * V_oj)
 
             # grad_t from ϕ[n] = exp(-c*(t[n+1]-t[n]))
             # ∂ϕ[n]/∂t[n] = +c*ϕ[n], ∂ϕ[n]/∂t[n+1] = -c*ϕ[n]
             # P̄[n] = ∂ℒ/∂ϕ[n]
-            grad_t[n]   += c[j] * ws.P̄[oj, n] * ws.ϕ[oj, n] + c[j] * ws.P̄[ej, n] * ws.ϕ[ej, n]
+            grad_t[n] += c[j] * ws.P̄[oj, n] * ws.ϕ[oj, n] + c[j] * ws.P̄[ej, n] * ws.ϕ[ej, n]
             grad_t[n+1] -= c[j] * ws.P̄[oj, n] * ws.ϕ[oj, n] + c[j] * ws.P̄[ej, n] * ws.ϕ[ej, n]
         end
 
@@ -247,7 +337,7 @@ function reverse_pass(a, b, c, d, t, y, σ2)
         grad_a[j] += ws.Ū[oj, n] * co + ws.Ū[ej, n] * si
         grad_b[j] += ws.Ū[oj, n] * si - ws.Ū[ej, n] * co
         grad_d[j] += ws.Ū[oj, n] * (-a[j]*si + b[j]*co) * tn + ws.Ū[ej, n] * (a[j]*co + b[j]*si) * tn +
-                     ws.V̄[oj, n] * (-si * tn) + ws.V̄[ej, n] * (co * tn)
+            ws.V̄[oj, n] * (-si * tn) + ws.V̄[ej, n] * (co * tn)
 
         # grad_t from U and V at n=N
         djn = d[j]
@@ -256,12 +346,12 @@ function reverse_pass(a, b, c, d, t, y, σ2)
         V_oj = co
         V_ej = si
         grad_t[n] += djn * (-ws.Ū[oj, n] * U_ej + ws.Ū[ej, n] * U_oj -
-                             ws.V̄[oj, n] * V_ej + ws.V̄[ej, n] * V_oj)
+            ws.V̄[oj, n] * V_ej + ws.V̄[ej, n] * V_oj)
 
         # Note: grad_t[N] already gets contribution from ϕ[N-1] in the loop above (when n=N-1)
     end
 
-    return ℒ, -.5*grad_a, -.5*grad_b, -.5*grad_c, -.5*grad_d, -.5*grad_t, -.5*grad_y
+    return ℒ, -0.5*grad_a, -0.5*grad_b, -0.5*grad_c, -0.5*grad_d, -0.5*grad_t, -0.5*grad_y
 end
 
 
@@ -410,7 +500,7 @@ end
     return -0.5*(ℒ+N*log(2π))
 end
 
-@inline function wrapper(x,t,y,σ2,J)
-    return celerite_log_likelihood(x[1:J], x[J+1:2J], x[2J+1:3J], x[3J+1:4J], t, y, σ2)
+@inline function wrapper(x, t, y, σ2, J)
+    return celerite_log_likelihood(x[1:J], x[(J+1):2J], x[(2J+1):3J], x[(3J+1):4J], t, y, σ2)
 end
 
