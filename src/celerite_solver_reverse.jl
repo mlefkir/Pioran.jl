@@ -12,14 +12,9 @@ struct Workspace{T}
     S_n_ws::Array{T,3}
     z::Vector{T}
     Ȳ::Vector{T}
-    # D̄::Vector{T}
     Ū::Matrix{T}
     W̄::Matrix{T}
     P̄::Matrix{T}
-    Ū1::Matrix{T}
-    # P̄1::Matrix{T}
-    # V̄::Matrix{T}
-    ā::Vector{T}
 end
 
 function Workspace(T::Type, J::Int, N::Int)
@@ -37,18 +32,14 @@ function Workspace(T::Type, J::Int, N::Int)
         Array{T}(undef, R, R, N-1),           # S_n_ws is of N-2 length because we only loop over N-1
         Vector{T}(undef, N),         # z
         Vector{T}(undef, N),         # Ȳ
-        # Vector{T}(undef, N),         # D̄
         Matrix{T}(undef, R, N),      # Ū
         Matrix{T}(undef, R, N),      # W̄
         Matrix{T}(undef, R, N-1),    # P̄
-        Matrix{T}(undef, R, N),      # Ū1
-        # Matrix{T}(undef, R, N-1),    # P̄1
-        # Matrix{T}(undef, R, N),      # V̄
-        Vector{T}(undef, N)          # ā
+
     )
 end
 
-function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, Ȳ::AbstractVector{T}, D::AbstractVector{T}, z::AbstractVector{T}, F::AbstractMatrix{T}, G::AbstractMatrix{T}, Ū::AbstractMatrix{T}, P̄::AbstractMatrix{T}, W̄::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, ā::AbstractVector{T}, Ū1::AbstractMatrix{T}, t, a, b, c, d) where T
+function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, Ȳ::AbstractVector{T}, D::AbstractVector{T}, z::AbstractVector{T}, F::AbstractMatrix{T}, G::AbstractMatrix{T}, Ū::AbstractMatrix{T}, P̄::AbstractMatrix{T}, W̄::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, t, a, b, c, d) where T
     # init matrix
     R, N = size(U)
     J = R÷2
@@ -62,132 +53,166 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
     grad_d = Vector{T}(undef, J)
     grad_t = Vector{T}(undef, N)
     grad_y = Vector{T}(undef, N)
+    ā = Vector{T}(undef, N)
 
-    @inbounds for n in 1:(N-1)
-        grad_y[n] = z[n]
-        grad_t[n] = 0. # initialise gradients
-        @inbounds for j in 1:R
-            W̄[j, n] = -P[j, n] * G[j, n] * Ȳ[n]
-            z[n] += V[j, n] * P[j, n] * G[j, n]
-            Ḡ[j] -= V[j, n] * Ȳ[n]
-            P̄[j, n] = G[j, n] * Ḡ[j]
-            Ḡ[j] = P[j, n] * Ḡ[j]
-            Ū[j, n+1] = Ḡ[j] * z[n+1]
-            Ȳ[n+1] += U[j, n+1]*Ḡ[j]
-        end
-
-        Ȳ[n] /= D[n]
-        ā[n] -= Ȳ[n] * z[n]
-    end
-    @inbounds for j in 1:R
-        Ū[j, 1] = W̄[j, N] = Ḡ[j] = 0
-        grad_a[j]=grad_b[j]=grad_c[j]=grad_d[j] = 0
-        @inbounds for k in 1:R
-            S̄[j, k] = 0
-        end
-    end
-    Ȳ[N] /= D[N]
-    ā[N] -= Ȳ[N] * z[N]
-
-    @inbounds for n in N:-1:2
-        tn = t[n]
-        @inbounds for j in 1:R
-            Ū[j, n] += -P[j, n-1] * F[j, n] * Ȳ[n]
-            Ḡ[j] -= U[j, n] * Ȳ[n]
-            P̄[j, n-1] += F[j, n] * Ḡ[j]
-            Ḡ[j] = P[j, n-1] * Ḡ[j]
-            W̄[j, n-1] += Ḡ[j] * z[n-1] * D[n-1]
-            Ȳ[n-1] += V[j, n-1] * Ḡ[j]
-
-            # W̄[j, n-1] = V̄[j, n-1]
-            if n == N
-                # W̄[j, N] = V̄[j, N]
-                W̄[j, N] /= D[N]
+    @inbounds begin
+        for n in 1:(N-1)
+            ā[n] = 1/D[n]
+            grad_y[n] = z[n]
+            grad_t[n] = 0. # initialise gradients
+            for j in 1:R
+                W̄[j, n] = -P[j, n] * G[j, n] * Ȳ[n]
+                z[n] += V[j, n] * P[j, n] * G[j, n]
+                Ḡ[j] -= V[j, n] * Ȳ[n]
+                P̄[j, n] = G[j, n] * Ḡ[j]
+                Ḡ[j] = P[j, n] * Ḡ[j]
+                Ū[j, n+1] = Ḡ[j] * z[n+1]
+                Ȳ[n+1] += U[j, n+1]*Ḡ[j]
             end
-            ā[n] -= V[j, n] * W̄[j, n]  #1
+
+            Ȳ[n] /= D[n]
+            ā[n] -= Ȳ[n] * z[n]
+
         end
 
-        @inbounds for j in 1:R         # 2
-            acc = 0.0
-            val = W̄[j, n] + ā[n] * U[j, n]
-            @inbounds for k in 1:R
-                acc += S_n_ws[j, k, n-1] * P[k, n-1] * (W̄[k, n] + 2 * ā[n] * U[k, n])
-                S̄[j, k] -= val * U[k, n]
+        for j in 1:R
+            Ū[j, 1] = W̄[j, N] = Ḡ[j] = 0
+
+            if j<=J
+                grad_a[j]=grad_b[j]=grad_c[j]=grad_d[j] = 0
             end
-            Ū1[j, n] = -P[j, n-1] * acc
-        end
-
-        @inbounds for j in 1:R        # 3
-            acc_P = 0.0
-            acc_a = 0.0
-            acc_V = 0.0
-            Pj = P[j, n-1]
-            vnj = V[j, n-1]
-            @inbounds for k in 1:R
-                Sjk = S̄[j, k]
-                Skj = S̄[k, j]
-                Pk = P[k, n-1]
-                vk = V[k, n-1]
-                acc_P += Sjk * Pk * S_n_ws[k, j, n-1] + S_n_ws[j, k, n-1] * Pk * Skj
-                acc_a += Sjk * Pk * Pj * vk
-                acc_V += (Sjk + Skj) * vk * Pk * Pj
-            end
-            P̄[j, n-1] += acc_P
-            ā[n-1] += vnj * acc_a
-            W̄[j, n-1] = W̄[j, n-1] / D[n-1] + acc_V
-        end
-
-        @inbounds for j in 1:R
-            @inbounds for k in 1:R
-                S̄[j, k] *= P[j, n-1] * P[k, n-1]
+            for k in 1:R
+                S̄[j, k] = 0
             end
         end
+        ā[N] = 1/D[N]
+
+        Ȳ[N] /= D[N]
+        ā[N] -= Ȳ[N] * z[N]
+        grad_t[N] = 0
+        grad_y[N] = z[N]
+
+        for n in N:-1:2
+            tn = t[n]
+            for j in 1:R
+                Ū[j, n] += -P[j, n-1] * F[j, n] * Ȳ[n]
+                Ḡ[j] -= U[j, n] * Ȳ[n]
+                P̄[j, n-1] += F[j, n] * Ḡ[j]
+                Ḡ[j] = P[j, n-1] * Ḡ[j]
+                W̄[j, n-1] += Ḡ[j] * z[n-1] * D[n-1]
+                Ȳ[n-1] += V[j, n-1] * Ḡ[j]
+
+                if n == N
+                    W̄[j, N] /= D[N]
+                end
+                ā[n] -= V[j, n] * W̄[j, n]  #1
+            end
+            grad_y[n-1] += Ȳ[n-1]
+
+            for j in 1:R         # 2
+                acc = 0.0
+                val = W̄[j, n] + ā[n] * U[j, n]
+                for k in 1:R
+                    acc += S_n_ws[j, k, n-1] * P[k, n-1] * (W̄[k, n] + 2 * ā[n] * U[k, n])
+                    S̄[j, k] -= val * U[k, n]
+                end
+                Ū[j, n] += -P[j, n-1] * acc
+            end
+
+            for j in 1:R        # 3
+                acc_P = 0.0
+                acc_a = 0.0
+                acc_V = 0.0
+                Pj = P[j, n-1]
+                vnj = V[j, n-1]
+                for k in 1:R
+                    Sjk = S̄[j, k]
+                    Skj = S̄[k, j]
+                    Pk = P[k, n-1]
+                    vk = V[k, n-1]
+                    acc_P += Sjk * Pk * S_n_ws[k, j, n-1] + S_n_ws[j, k, n-1] * Pk * Skj
+                    acc_a += Sjk * Pk * Pj * vk
+                    acc_V += (Sjk + Skj) * vk * Pk * Pj
+                end
+                P̄[j, n-1] += acc_P
+                ā[n-1] += vnj * acc_a
+                W̄[j, n-1] = W̄[j, n-1] / D[n-1] + acc_V
+            end
+
+            for j in 1:R
+                for k in 1:R
+                    S̄[j, k] *= P[j, n-1] * P[k, n-1]
+                end
+            end
+
+            for j in 1:J
+                oj = 2j - 1
+                ej = 2j
+                co = cos(d[j] * tn)
+                si = sin(d[j] * tn)
+
+                # grad a and b
+                grad_a[j] += Ū[oj, n] * co + Ū[ej, n] * si + ā[n]
+                grad_b[j] += Ū[oj, n] * si - Ū[ej, n] * co
 
 
-        @inbounds for j in 1:J
+                # grad d
+                buff_d = - W̄[oj, n] * si + W̄[ej, n] * co
+                grad_d[j] += (Ū[oj, n] * (-a[j]*si + b[j]*co) + Ū[ej, n] * (a[j]*co + b[j]*si) + buff_d) * tn
+
+                # grad t
+                grad_t[n] += d[j] * (-Ū[oj, n] * U[ej, n] + Ū[ej, n] * U[oj, n] + buff_d)
+
+                # grad c
+                if n<N
+                    dt = t[n+1] - tn
+                    buff_c = (P̄[oj, n] * P[oj, n] + P̄[ej, n] * P[ej, n])
+                    buff = c[j] * buff_c
+
+                    grad_c[j] += - dt * buff_c
+
+                    # grad t
+                    grad_t[n] += buff
+                    grad_t[n+1] -= buff
+                end
+
+            end
+        end
+        for j in 1:R
+            Ū[j, 1] = 0
+            ā[1] -= V[j, 1] * W̄[j, 1]
+        end
+
+        grad_y[N] += Ȳ[N]
+
+        for j in 1:J
             oj = 2j - 1
             ej = 2j
+            grad_a[j] += ā[1]
+            n = 1
+            tn = t[n]
             co = cos(d[j] * tn)
             si = sin(d[j] * tn)
 
-            # accum
-            grad_a[j] += (Ū[oj, n]+Ū1[oj, n]) * co + (Ū[ej, n]+Ū1[ej, n]) * si + ā[n]
-            grad_b[j] += (Ū[oj, n]+Ū1[oj, n]) * si - (Ū[ej, n]+Ū1[ej,n]) * co
+            # grad d
+            buff_d = - W̄[oj, n] * si + W̄[ej, n] * co
+            grad_d[j] += (Ū[oj, n] * (-a[j]*si + b[j]*co) + Ū[ej, n] * (a[j]*co + b[j]*si) + buff_d) * tn
 
-            grad_d[j] += (Ū[oj, n]+Ū1[oj, n]) * (-a[j]*si + b[j]*co) * tn + (Ū[ej, n]+Ū1[ej, n]) * (a[j]*co + b[j]*si) * tn + W̄[oj, n] * (-si * tn) + W̄[ej, n] * (co * tn)
+            # grad c
+            dt = t[n+1] - tn
+            buff_c = (P̄[oj, n] * P[oj, n] + P̄[ej, n] * P[ej, n])
+            buff = c[j] * buff_c
+            grad_c[j] += - dt * buff_c
 
-            if n<N
-                dt = t[n+1] - t[n]
-                grad_c[j] += (P̄[oj, n]) * (-dt * P[oj, n]) + (P̄[ej, n] ) * (-dt * P[ej, n])
-            end
+            # grad t
+            grad_t[n] += buff
+            grad_t[n+1] -= buff
+            grad_t[n] += d[j] * (-Ū[oj, n] * U[ej, n] + Ū[ej, n] * U[oj, n] + buff_d)
 
         end
-    end
-    @inbounds for j in 1:R
-        Ū1[j, 1] = 0
-        ā[1] -= V[j, 1] * W̄[j, 1]
-    end
-    for j in 1:J
-        grad_a[j] += ā[1]
-        tn = t[1]
-        n = 1
-        oj = 2j - 1
-        ej = 2j
-        co = cos(d[j] * tn)
-        si = sin(d[j] * tn)
-
-        # accum
-
-        grad_d[j] += (Ū[oj, n]+Ū1[oj, n]) * (-a[j]*si + b[j]*co) * tn + (Ū[ej, n]+Ū1[ej, n]) * (a[j]*co + b[j]*si) * tn + W̄[oj, n] * (-si * tn) + W̄[ej, n] * (co * tn)
-
-        # grad c
-        n = 1
-        dt = t[n+1] - t[n]
-        grad_c[j] += (P̄[oj, n]) * (-dt * P[oj, n]) + (P̄[ej, n] ) * (-dt * P[ej, n])
 
     end
-
-    return grad_a, grad_b, grad_c, grad_d
+    return grad_a, grad_b, grad_c, grad_d, grad_t, grad_y
 
 end
 
@@ -197,103 +222,10 @@ function reverse_pass(a, b, c, d, t, y, σ2)
     T = eltype(a)
 
     ws = Workspace(T, J, N)
-    # Forward pass
-    # forward_pass!(,   , a, b, c, d, t, y, σ2)
 
     ℒ = forward_full!(ws.U, ws.V, ws.ϕ, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2)
 
-    z_saved = copy(ws.z)
-
-    # ℒ = -0.5*(sum(log.(ws.D)) + y'ws.z + N*log(2π))
-    # Adjoint initialization
-    ws.Ȳ .= y
-    ws.ā .= ws.D .\ one(T)  # 1./D
-
-    grad_a1, grad_b1, grad_c1, grad_d1 = reverse_full!(ws.U, ws.V, ws.ϕ, ws.Ȳ, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, ws.ā, ws.Ū1, t, a, b, c, d)
-    # Accumulate
-    ws.Ū .+= ws.Ū1
-    # ws.P̄ .+= ws.P̄1
-
-    # Convert to gradients
-    grad_a = Vector{T}(undef, J)
-    grad_b = zeros(T, J)
-    grad_c = zeros(T, J)
-    grad_d = zeros(T, J)
-    grad_t = zeros(T, N)
-    grad_y = zeros(T, N)
-
-    # Gradient w.r.t y: direct term z + gradient through solve (Ȳ)
-    grad_y .= ws.Ȳ .+ z_saved
-    # println("diff y:", extrema(grad_y1.-grad_y))
-
-
-    sumabar = sum(ws.ā)
-
-    @inbounds for j in 1:J
-        oj = 2j - 1
-        ej = 2j
-        grad_a[j] = sumabar
-        @inbounds for n in 1:(N-1)
-            tn = t[n]
-            co = cos(d[j] * tn)
-            si = sin(d[j] * tn)
-
-            grad_a[j] += ws.Ū[oj, n] * co + ws.Ū[ej, n] * si
-            grad_b[j] += ws.Ū[oj, n] * si - ws.Ū[ej, n] * co
-
-            grad_d[j] += ws.Ū[oj, n] * (-a[j]*si + b[j]*co) * tn + ws.Ū[ej, n] * (a[j]*co + b[j]*si) * tn +
-                ws.W̄[oj, n] * (-si * tn) + ws.W̄[ej, n] * (co * tn)
-
-            dt = t[n+1] - t[n]
-            grad_c[j] += ws.P̄[oj, n] * (-dt * ws.ϕ[oj, n]) + ws.P̄[ej, n] * (-dt * ws.ϕ[ej, n])
-
-            # grad_t from U and V (which depend on t directly)
-            # U[oj, n] = a*co + b*si, U[ej, n] = a*si - b*co
-            # V[oj, n] = co, V[ej, n] = si
-            # ∂U[oj]/∂t = -a*d*si + b*d*co = -d*U[ej]
-            # ∂U[ej]/∂t = a*d*co + b*d*si = d*U[oj]
-            # ∂V[oj]/∂t = -d*si = -d*V[ej]
-            # ∂V[ej]/∂t = d*co = d*V[oj]
-            djn = d[j]
-            U_oj = a[j]*co + b[j]*si
-            U_ej = a[j]*si - b[j]*co
-            V_oj = co
-            V_ej = si
-            grad_t[n] += djn * (-ws.Ū[oj, n] * U_ej + ws.Ū[ej, n] * U_oj -
-                ws.W̄[oj, n] * V_ej + ws.W̄[ej, n] * V_oj)
-
-            # grad_t from ϕ[n] = exp(-c*(t[n+1]-t[n]))
-            # ∂ϕ[n]/∂t[n] = +c*ϕ[n], ∂ϕ[n]/∂t[n+1] = -c*ϕ[n]
-            # P̄[n] = ∂ℒ/∂ϕ[n]
-            grad_t[n] += c[j] * ws.P̄[oj, n] * ws.ϕ[oj, n] + c[j] * ws.P̄[ej, n] * ws.ϕ[ej, n]
-            grad_t[n+1] -= c[j] * ws.P̄[oj, n] * ws.ϕ[oj, n] + c[j] * ws.P̄[ej, n] * ws.ϕ[ej, n]
-        end
-
-        n = N
-        tn = t[n]
-        co = cos(d[j] * tn)
-        si = sin(d[j] * tn)
-        grad_a[j] += ws.Ū[oj, n] * co + ws.Ū[ej, n] * si
-        grad_b[j] += ws.Ū[oj, n] * si - ws.Ū[ej, n] * co
-        grad_d[j] += ws.Ū[oj, n] * (-a[j]*si + b[j]*co) * tn + ws.Ū[ej, n] * (a[j]*co + b[j]*si) * tn +
-            ws.W̄[oj, n] * (-si * tn) + ws.W̄[ej, n] * (co * tn)
-
-        # grad_t from U and V at n=N
-        djn = d[j]
-        U_oj = a[j]*co + b[j]*si
-        U_ej = a[j]*si - b[j]*co
-        V_oj = co
-        V_ej = si
-        grad_t[n] += djn * (-ws.Ū[oj, n] * U_ej + ws.Ū[ej, n] * U_oj -
-            ws.W̄[oj, n] * V_ej + ws.W̄[ej, n] * V_oj)
-
-        # Note: grad_t[N] already gets contribution from ϕ[N-1] in the loop above (when n=N-1)
-    end
-
-    println("diff a:", extrema(grad_a1 .- grad_a))
-    println("diff b:", extrema(grad_b1 .- grad_b))
-    println("diff c:", extrema(grad_c1 .- grad_c))
-    println("diff d:", extrema(grad_d1 .- grad_d))
+    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y = reverse_full!(ws.U, ws.V, ws.ϕ, y, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d)
 
     return ℒ, -0.5*grad_a, -0.5*grad_b, -0.5*grad_c, -0.5*grad_d, -0.5*grad_t, -0.5*grad_y
 end
