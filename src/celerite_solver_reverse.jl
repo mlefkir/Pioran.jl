@@ -12,6 +12,7 @@ struct Workspace{T}
     S_n_ws::Array{T,3}
     z::Vector{T}
     Ȳ::Vector{T}
+    # D̄::Vector{T}
     Ū::Matrix{T}
     W̄::Matrix{T}
     P̄::Matrix{T}
@@ -32,10 +33,10 @@ function Workspace(T::Type, J::Int, N::Int)
         Array{T}(undef, R, R, N-1),           # S_n_ws is of N-2 length because we only loop over N-1
         Vector{T}(undef, N),         # z
         Vector{T}(undef, N),         # Ȳ
+        # Vector{T}(undef, N),         # D̄
         Matrix{T}(undef, R, N),      # Ū
         Matrix{T}(undef, R, N),      # W̄
         Matrix{T}(undef, R, N-1),    # P̄
-
     )
 end
 
@@ -53,7 +54,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
     grad_d = Vector{T}(undef, J)
     grad_t = Vector{T}(undef, N)
     grad_y = Vector{T}(undef, N)
-    ā = Vector{T}(undef, N)
+    ā = Vector{T}(undef,N)
 
     @inbounds begin
         for n in 1:(N-1)
@@ -74,7 +75,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             ā[n] -= Ȳ[n] * z[n]
 
         end
-
+        ā[N] = 1/D[N]
         for j in 1:R
             Ū[j, 1] = W̄[j, N] = Ḡ[j] = 0
 
@@ -85,8 +86,6 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
                 S̄[j, k] = 0
             end
         end
-        ā[N] = 1/D[N]
-
         Ȳ[N] /= D[N]
         ā[N] -= Ȳ[N] * z[N]
         grad_t[N] = 0
@@ -222,10 +221,18 @@ function reverse_pass(a, b, c, d, t, y, σ2)
     T = eltype(a)
 
     ws = Workspace(T, J, N)
+    # Forward pass
+    # forward_pass!(,   , a, b, c, d, t, y, σ2)
 
     ℒ = forward_full!(ws.U, ws.V, ws.ϕ, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2)
 
-    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y = reverse_full!(ws.U, ws.V, ws.ϕ, y, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d)
+    # z_saved = copy(ws.z)
+
+    # ℒ = -0.5*(sum(log.(ws.D)) + y'ws.z + N*log(2π))
+    # Adjoint initialization
+    ws.Ȳ .= y
+
+    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y = reverse_full!(ws.U, ws.V, ws.ϕ, ws.Ȳ, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws,t, a, b, c, d)
 
     return ℒ, -0.5*grad_a, -0.5*grad_b, -0.5*grad_c, -0.5*grad_d, -0.5*grad_t, -0.5*grad_y
 end

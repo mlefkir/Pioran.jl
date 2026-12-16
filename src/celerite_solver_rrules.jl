@@ -1,4 +1,4 @@
-Mooncake.@is_primitive Mooncake.DefaultCtx Tuple{
+Mooncake.@is_primitive Mooncake.DefaultCtx Mooncake.ReverseMode Tuple{
     typeof(Pioran.logl),
     AbstractVector{Float64},  # a
     AbstractVector{Float64},  # b
@@ -39,17 +39,15 @@ function Mooncake.rrule!!(
 
     # Single call to reverse_pass computes BOTH the log-likelihood AND gradients
     # Pioran.logl = -ℒ/2 - N*log(2π)/2 where ℒ = sum(log(D)) + y'z
-    ℒ_raw, grad_a, grad_b, grad_c, grad_d, grad_τ, grad_y = reverse_pass(a_p, b_p, c_p, d_p, τ_p, y_p, σ2_p)
+    ℒ, grad_a, grad_b, grad_c, grad_d, grad_τ, grad_y = reverse_pass(a_p, b_p, c_p, d_p, τ_p, y_p, σ2_p)
 
-    N = length(y_p)
-    ℒ = -ℒ_raw / 2 - N * log(2π) / 2
     y_fdata = Mooncake.fdata(Mooncake.zero_tangent(ℒ))
 
     # Pullback
     function pb!!(y_rdata)
         # Get the cotangent for the output
         cr_tangent = Mooncake.to_cr_tangent(Mooncake.tangent(y_fdata, y_rdata))
-        scale = -cr_tangent / 2
+        scale = cr_tangent
 
         # Convert gradients to Mooncake tangents
         da = Mooncake.increment_and_get_rdata!(
@@ -89,14 +87,11 @@ end
 """
 function ChainRulesCore.rrule(::typeof(logl), a::AbstractVector, b::AbstractVector, c::AbstractVector, d::AbstractVector, τ::AbstractVector, y::AbstractVector, σ2::AbstractVector)
     # Use reverse_pass which computes both the value and gradients in one pass
-    ℒ_raw, grad_a, grad_b, grad_c, grad_d, grad_τ, grad_y = reverse_pass(a, b, c, d, τ, y, σ2)
-
-    N = length(y)
-    ℒ = -ℒ_raw / 2 - N * log(2π) / 2
+    ℒ, grad_a, grad_b, grad_c, grad_d, grad_τ, grad_y = reverse_pass(a, b, c, d, τ, y, σ2)
 
     function logl_pullback(Δ)
         println("test chainrules_rrule")
-        scale = -Δ / 2
+        scale = Δ
         return (
             ChainRulesCore.NoTangent(),          # for logl function itself
             scale .* grad_a,                     # ∂ℒ/∂a
