@@ -2,7 +2,7 @@
 struct Workspace{T}
     U::Matrix{T}
     V::Matrix{T}
-    ϕ::Matrix{T}
+    P::Matrix{T}
     D::Vector{T}
     f::Vector{T}
     g::Vector{T}
@@ -11,18 +11,17 @@ struct Workspace{T}
     S_n::Matrix{T}
     S_n_ws::Array{T,3}
     z::Vector{T}
-    Ȳ::Vector{T}
     Ū::Matrix{T}
     W̄::Matrix{T}
     P̄::Matrix{T}
 end
 
-function Workspace(T::Type, J::Int, N::Int)
+@inline function Workspace(T::Type, J::Int, N::Int)
     R = 2J
     return Workspace{T}(
         Matrix{T}(undef, R, N),      # U
         Matrix{T}(undef, R, N),      # V
-        Matrix{T}(undef, R, N-1),    # ϕ
+        Matrix{T}(undef, R, N-1),    # P
         Vector{T}(undef, N),         # D
         Vector{T}(undef, R),      # f
         Vector{T}(undef, R),      # g
@@ -31,7 +30,6 @@ function Workspace(T::Type, J::Int, N::Int)
         Matrix{T}(undef, R, R),           # S_n
         Array{T}(undef, R, R, N-1),           # S_n_ws is of N-2 length because we only loop over N-1
         Vector{T}(undef, N),         # z
-        Vector{T}(undef, N),         # Ȳ
         Matrix{T}(undef, R, N),      # Ū
         Matrix{T}(undef, R, N),      # W̄
         Matrix{T}(undef, R, N-1),    # P̄
@@ -209,7 +207,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
         end
 
     end
-    return grad_a, grad_b, grad_c, grad_d, grad_t, grad_y
+    return -0.5*grad_a, -0.5*grad_b, -0.5*grad_c, -0.5*grad_d, -0.5*grad_t, -0.5*grad_y
 
 end
 
@@ -220,14 +218,14 @@ function reverse_pass(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::Abs
 
     ws = Workspace(T, J, N)
 
-    ℒ = forward_full!(ws.U, ws.V, ws.ϕ, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2)
+    ℒ = forward_full!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2)
 
-    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y = reverse_full!(ws.U, ws.V, ws.ϕ, copy(y), ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d)
+    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y = reverse_full!(ws.U, ws.V, ws.P, copy(y), ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d)
 
-    return ℒ, -0.5*grad_a, -0.5*grad_b, -0.5*grad_c, -0.5*grad_d, -0.5*grad_t, -0.5*grad_y
+    return ℒ, grad_a,grad_b, grad_c, grad_d, grad_t, grad_y
 end
 
-function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, ϕ::AbstractMatrix{T}, D::AbstractVector{T}, S_n::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, z::AbstractVector{T}, f::AbstractVector{T}, g::AbstractVector{T}, G_ws::AbstractMatrix{T}, F_ws::AbstractMatrix{T}, a, b, c, d, τ::AbstractVector{T}, y::AbstractVector{T}, σ2::AbstractVector{T}) where T
+function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, D::AbstractVector{T}, S_n::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, z::AbstractVector{T}, f::AbstractVector{T}, g::AbstractVector{T}, G_ws::AbstractMatrix{T}, F_ws::AbstractMatrix{T}, a, b, c, d, t::AbstractVector{T}, y::AbstractVector{T}, σ2::AbstractVector{T}) where T
     suma = sum(a)
 
     J::Int64 = length(a)
@@ -236,7 +234,7 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, ϕ::AbstractM
     # sum of a coefficients
     suma = sum(a)
     # number of data points
-    N::Int64 = length(τ)
+    N::Int64 = length(t)
 
 
     @inbounds begin
@@ -245,15 +243,15 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, ϕ::AbstractM
         D[1] = suma + σ2[1]
         dn = D[1]
         buff = 1.0 / dn
-        τ1 = τ[1]
+        t1 = t[1]
         gp = zeros(T, R)
-        z[1] = y[1]    # because ϕ[j,1] = 0
+        z[1] = y[1]    # because P[j,1] = 0
         𝓛 = N*log(2π)+log(dn)
 
         # initialise first row
         for j in 1:J
-            co = cos(d[j] * τ1)
-            si = sin(d[j] * τ1)
+            co = cos(d[j] * t1)
+            si = sin(d[j] * t1)
 
             V[2j, 1] = si * buff
             V[2j-1, 1] = co * buff
@@ -269,17 +267,17 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, ϕ::AbstractM
 
         for n in 2:N
             s = 0.0
-            τn = τ[n]
-            dτ = τn - τ[n-1]
+            tn = t[n]
+            dt = tn - t[n-1]
 
-            # initialise the U,V and ϕ matrices
+            # initialise the U,V and P matrices
             for j in 1:J
-                co = cos(d[j] * τn)
-                si = sin(d[j] * τn)
-                ec = exp(-c[j] * dτ)
+                co = cos(d[j] * tn)
+                si = sin(d[j] * tn)
+                ec = exp(-c[j] * dt)
 
-                ϕ[2j, n-1] = ec
-                ϕ[2j-1, n-1] = ec
+                P[2j, n-1] = ec
+                P[2j-1, n-1] = ec
 
                 U[2j, n] = a[j] * si - b[j] * co
                 U[2j-1, n] = a[j] * co + b[j] * si
@@ -293,7 +291,7 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, ϕ::AbstractM
             # no Float64 order is needed for the computation
             for j in 1:R
                 uj = U[j, n]
-                ϕnj = ϕ[j, n-1]
+                Pnj = P[j, n-1]
                 vn = V[j, n-1]
                 dn = D[n-1] * vn
                 vnj = V[j, n]
@@ -305,7 +303,7 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, ϕ::AbstractM
                     S_n_ws[k, j, n-1] = S_n_ws[j, k, n-1]
 
 
-                    r = ϕnj * ϕ[k, n-1] * S_n_ws[j, k, n-1]
+                    r = Pnj * P[k, n-1] * S_n_ws[j, k, n-1]
                     S_n[j, k] = r
                     S_n[k, j] = r
 
@@ -315,9 +313,9 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, ϕ::AbstractM
                     s += 2 * v * uk # 2 times because of symmetry
                 end
                 S_n_ws[j, j, n-1] = S_n[j, j] + dn * vn
-                S_n[j, j] = ϕnj * ϕnj * S_n_ws[j, j, n-1]
+                S_n[j, j] = Pnj * Pnj * S_n_ws[j, j, n-1]
 
-                # S_n[j, j] = ϕnj^2 * (S_n[j, j] + dn * vn)
+                # S_n[j, j] = Pnj^2 * (S_n[j, j] + dn * vn)
                 r = S_n[j, j] * uj
 
                 s += r * uj
@@ -334,7 +332,7 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, ϕ::AbstractM
             for j in 1:R
                 V[j, n] /= dn
                 F_ws[j, n] = (gp[j] + V[j, n-1] * z_p)
-                f[j] = F_ws[j, n] * ϕ[j, n-1]
+                f[j] = F_ws[j, n] * P[j, n-1]
                 s += U[j, n] * f[j]
             end
             gp = f
@@ -353,7 +351,7 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, ϕ::AbstractM
             zn = z[n+1]
             for j in 1:R
                 G_ws[j, n] = (gp[j] + U[j, n+1] * zn)
-                g[j] = G_ws[j, n] * ϕ[j, n]
+                g[j] = G_ws[j, n] * P[j, n]
                 s += V[j, n] * g[j]
             end
             gp = g
@@ -364,16 +362,4 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, ϕ::AbstractM
     end
     return -𝓛/2
 
-end
-
-@inline function celerite_log_likelihood(a, b, c, d, t, y, σ2)
-    N = length(y)
-    J = length(a)
-
-    ws = Workspace(eltype(a), J, N)
-    return forward_full!(ws.U, ws.V, ws.ϕ, ws.D, ws.f, ws.g, ws.G_ws, ws.F_ws, ws.S_n, ws.S_n_ws, ws.z, a, b, c, d, t, y, σ2)
-end
-
-@inline function wrapper(x, t, y, σ2, J)
-    return celerite_log_likelihood(x[1:J], x[(J+1):2J], x[(2J+1):3J], x[(3J+1):4J], t, y, σ2)
 end
