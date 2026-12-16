@@ -25,9 +25,6 @@ function Mooncake.rrule!!(
     σ2::Mooncake.CoDual{<:AbstractVector{Float64}},
 )
 
-    # println(">>> MOONCAKE_RRULE_FORWARD_CALLED <<<")  # Unique marker
-    # @info "logl is used"
-
     # Extract primals
     a_p = Mooncake.primal(a)
     b_p = Mooncake.primal(b)
@@ -38,8 +35,7 @@ function Mooncake.rrule!!(
     σ2_p = Mooncake.primal(σ2)
 
     # Single call to reverse_pass computes BOTH the log-likelihood AND gradients
-    # Pioran.logl = -ℒ/2 - N*log(2π)/2 where ℒ = sum(log(D)) + y'z
-    ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y = reverse_pass(a_p, b_p, c_p, d_p, t_p, y_p, σ2_p)
+    ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y,grad_σ2 = reverse_pass(a_p, b_p, c_p, d_p, t_p, y_p, σ2_p)
 
     y_fdata = Mooncake.fdata(Mooncake.zero_tangent(ℒ))
 
@@ -70,7 +66,7 @@ function Mooncake.rrule!!(
         )
         # σ2 gradient not implemented - return zero
         dσ2 = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(σ2), Mooncake.instantiate(Mooncake.lazy_zero_rdata(σ2_p)), zeros(Float64, length(σ2_p))
+            Mooncake.tangent(σ2), Mooncake.instantiate(Mooncake.lazy_zero_rdata(σ2_p)), scale .*grad_σ2
         )
 
         return (
@@ -87,7 +83,7 @@ end
 """
 function ChainRulesCore.rrule(::typeof(logl), a::AbstractVector, b::AbstractVector, c::AbstractVector, d::AbstractVector, t::AbstractVector, y::AbstractVector, σ2::AbstractVector)
     # Use reverse_pass which computes both the value and gradients in one pass
-    ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y = reverse_pass(a, b, c, d, t, y, σ2)
+    ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y,grad_σ2 = reverse_pass(a, b, c, d, t, y, σ2)
 
     function logl_pullback(Δ)
         # println("test chainrules_rrule")
@@ -100,7 +96,7 @@ function ChainRulesCore.rrule(::typeof(logl), a::AbstractVector, b::AbstractVect
             scale .* grad_d,                     # ∂ℒ/∂d
             scale .* grad_t,                     # ∂ℒ/∂t
             scale .* grad_y,                     # ∂ℒ/∂y
-            ChainRulesCore.NoTangent()           # ∂ℒ/∂σ2 (not implemented)
+            scale .* grad_σ2                     # ∂ℒ/∂σ2
         )
     end
 
@@ -122,7 +118,7 @@ Would be nice to make it work for
 
 
 
-"""
+
 
 const VecOrConst{V} = Union{Const{V}, Duplicated{V}}
 
@@ -210,3 +206,4 @@ function EnzymeRules.reverse(
 
     return (nothing, nothing, nothing, nothing, nothing, nothing, nothing)
 end
+"""

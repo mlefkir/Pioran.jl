@@ -207,7 +207,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
         end
 
     end
-    return -0.5*grad_a, -0.5*grad_b, -0.5*grad_c, -0.5*grad_d, -0.5*grad_t, -0.5*grad_y
+    return -0.5*grad_a, -0.5*grad_b, -0.5*grad_c, -0.5*grad_d, -0.5*grad_t, -0.5*grad_y,-0.5*ā
 
 end
 
@@ -220,9 +220,9 @@ function reverse_pass(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::Abs
 
     ℒ = forward_full!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2)
 
-    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y = reverse_full!(ws.U, ws.V, ws.P, copy(y), ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d)
+    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y,grad_σ2 = reverse_full!(ws.U, ws.V, ws.P, copy(y), ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d)
 
-    return ℒ, grad_a,grad_b, grad_c, grad_d, grad_t, grad_y
+    return ℒ, grad_a,grad_b, grad_c, grad_d, grad_t, grad_y,grad_σ2
 end
 
 function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, D::AbstractVector{T}, S_n::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, z::AbstractVector{T}, f::AbstractVector{T}, g::AbstractVector{T}, G_ws::AbstractMatrix{T}, F_ws::AbstractMatrix{T}, a, b, c, d, t::AbstractVector{T}, y::AbstractVector{T}, σ2::AbstractVector{T}) where T
