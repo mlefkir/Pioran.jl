@@ -137,7 +137,8 @@ See [Foreman-Mackey et al. (2017)](https://ui.adsabs.harvard.edu/abs/2017AJ....1
             s += U[j, n] * f[j]
         end
         gp = f
-        logdetD += log(abs(D[n]))
+        # println("forward: $n $(D[n])")
+        logdetD += log((D[n]))
         z[n] = y[n] - s
     end
 
