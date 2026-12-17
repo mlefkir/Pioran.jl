@@ -52,7 +52,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
     grad_y = Vector{T}(undef, N)
     ā = Vector{T}(undef, N)
 
-    @inbounds begin
+     begin
         for n in 1:(N-1)
             ā[n] = 1/D[n]
             grad_y[n] = z[n]
@@ -237,7 +237,7 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
     N::Int64 = length(t)
 
 
-    @inbounds begin
+    begin
         # initialise matrices and vectors
         # it is faster to access the columns
         D[1] = suma + σ2[1]
