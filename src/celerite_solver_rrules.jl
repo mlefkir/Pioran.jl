@@ -38,7 +38,6 @@ function Mooncake.rrule!!(
     ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y,grad_σ2 = reverse_pass(a_p, b_p, c_p, d_p, t_p, y_p, σ2_p)
 
     y_fdata = Mooncake.fdata(Mooncake.zero_tangent(ℒ))
-
     # Pullback
     function pb!!(y_rdata)
         # Get the cotangent for the output
