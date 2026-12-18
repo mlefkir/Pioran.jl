@@ -1,28 +1,28 @@
 Mooncake.@is_primitive Mooncake.DefaultCtx Mooncake.ReverseMode Tuple{
     typeof(Pioran.logl),
-    AbstractVector{Float64},  # a
-    AbstractVector{Float64},  # b
-    AbstractVector{Float64},  # c
-    AbstractVector{Float64},  # d
-    AbstractVector{Float64},  # t
-    AbstractVector{Float64},  # y
-    AbstractVector{Float64}   # σ2
+    Vector{Float64},  # a
+    Vector{Float64},  # b
+    Vector{Float64},  # c
+    Vector{Float64},  # d
+    Vector{Float64},  # t
+    Vector{Float64},  # y
+    Vector{Float64}   # σ2
 }
 # -----------------------------------------------------------------------------
 # Direct Mooncake rrule!! for Pioran.logl
-# Optimized: uses reverse_pass for both forward value and gradients
-# (avoids duplicate forward pass)
-# Accept any tangent type (including Mooncake.FData for SubArray)
+# Optimized: uses cached reverse_pass for both forward value and gradients
+# (avoids duplicate forward pass AND workspace allocation)
+# Accept Vector{Float64} primal type (matches @is_primitive declaration)
 # -----------------------------------------------------------------------------
 function Mooncake.rrule!!(
     ::Mooncake.CoDual{typeof(Pioran.logl)},
-    a::Mooncake.CoDual{<:AbstractVector{Float64}},
-    b::Mooncake.CoDual{<:AbstractVector{Float64}},
-    c::Mooncake.CoDual{<:AbstractVector{Float64}},
-    d::Mooncake.CoDual{<:AbstractVector{Float64}},
-    t::Mooncake.CoDual{<:AbstractVector{Float64}},
-    y::Mooncake.CoDual{<:AbstractVector{Float64}},
-    σ2::Mooncake.CoDual{<:AbstractVector{Float64}},
+    a::Mooncake.CoDual{Vector{Float64}},
+    b::Mooncake.CoDual{Vector{Float64}},
+    c::Mooncake.CoDual{Vector{Float64}},
+    d::Mooncake.CoDual{Vector{Float64}},
+    t::Mooncake.CoDual{Vector{Float64}},
+    y::Mooncake.CoDual{Vector{Float64}},
+    σ2::Mooncake.CoDual{Vector{Float64}},
 )
 
     # Extract primals
@@ -34,38 +34,57 @@ function Mooncake.rrule!!(
     y_p = Mooncake.primal(y)
     σ2_p = Mooncake.primal(σ2)
 
-    # Single call to reverse_pass computes BOTH the log-likelihood AND gradients
-    ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y,grad_σ2 = reverse_pass(a_p, b_p, c_p, d_p, t_p, y_p, σ2_p)
-
+    # Single call to reverse_pass_cached computes BOTH the log-likelihood AND gradients
+    # Uses cached workspace to avoid allocation overhead
+    ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2 = reverse_pass_cached(a_p, b_p, c_p, d_p, t_p, y_p, σ2_p)
+#reverse_pass
     y_fdata = Mooncake.fdata(Mooncake.zero_tangent(ℒ))
-    # Pullback
+
+    # Pre-allocate gradient buffers to avoid allocation in pullback
+    da_buf = similar(grad_a)
+    db_buf = similar(grad_b)
+    dc_buf = similar(grad_c)
+    dd_buf = similar(grad_d)
+    dt_buf = similar(grad_t)
+    dy_buf = similar(grad_y)
+    dσ2_buf = similar(grad_σ2)
+
+    # Pullback - uses pre-allocated buffers
     function pb!!(y_rdata)
         # Get the cotangent for the output
         cr_tangent = Mooncake.to_cr_tangent(Mooncake.tangent(y_fdata, y_rdata))
         scale = cr_tangent
 
+        # In-place scaling - NO allocation
+        da_buf .= scale .* grad_a
+        db_buf .= scale .* grad_b
+        dc_buf .= scale .* grad_c
+        dd_buf .= scale .* grad_d
+        dt_buf .= scale .* grad_t
+        dy_buf .= scale .* grad_y
+        dσ2_buf .= scale .* grad_σ2
+
         # Convert gradients to Mooncake tangents
         da = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(a), Mooncake.instantiate(Mooncake.lazy_zero_rdata(a_p)), scale .* grad_a
+            Mooncake.tangent(a), Mooncake.instantiate(Mooncake.lazy_zero_rdata(a_p)), da_buf
         )
         db = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(b), Mooncake.instantiate(Mooncake.lazy_zero_rdata(b_p)), scale .* grad_b
+            Mooncake.tangent(b), Mooncake.instantiate(Mooncake.lazy_zero_rdata(b_p)), db_buf
         )
         dc = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(c), Mooncake.instantiate(Mooncake.lazy_zero_rdata(c_p)), scale .* grad_c
+            Mooncake.tangent(c), Mooncake.instantiate(Mooncake.lazy_zero_rdata(c_p)), dc_buf
         )
         dd = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(d), Mooncake.instantiate(Mooncake.lazy_zero_rdata(d_p)), scale .* grad_d
+            Mooncake.tangent(d), Mooncake.instantiate(Mooncake.lazy_zero_rdata(d_p)), dd_buf
         )
         dt = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(t), Mooncake.instantiate(Mooncake.lazy_zero_rdata(t_p)), scale .* grad_t
+            Mooncake.tangent(t), Mooncake.instantiate(Mooncake.lazy_zero_rdata(t_p)), dt_buf
         )
         dy = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(y), Mooncake.instantiate(Mooncake.lazy_zero_rdata(y_p)), scale .* grad_y
+            Mooncake.tangent(y), Mooncake.instantiate(Mooncake.lazy_zero_rdata(y_p)), dy_buf
         )
-        # σ2 gradient not implemented - return zero
         dσ2 = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(σ2), Mooncake.instantiate(Mooncake.lazy_zero_rdata(σ2_p)), scale .*grad_σ2
+            Mooncake.tangent(σ2), Mooncake.instantiate(Mooncake.lazy_zero_rdata(σ2_p)), dσ2_buf
         )
 
         return (
@@ -78,24 +97,42 @@ function Mooncake.rrule!!(
 end
 
 """
- Rrule
+ Rrule - optimized with pre-allocated gradient buffers to avoid allocation in pullback
 """
 function ChainRulesCore.rrule(::typeof(logl), a::AbstractVector, b::AbstractVector, c::AbstractVector, d::AbstractVector, t::AbstractVector, y::AbstractVector, σ2::AbstractVector)
-    # Use reverse_pass which computes both the value and gradients in one pass
-    ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y,grad_σ2 = reverse_pass(a, b, c, d, t, y, σ2)
+    # Use reverse_pass_cached which computes both the value and gradients in one pass
+    # with cached workspace to avoid allocation overhead
+    ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2 = reverse_pass_cached(a, b, c, d, t, y, σ2)
+
+    # Pre-allocate gradient buffers to avoid allocation in pullback
+    da_buf = similar(grad_a)
+    db_buf = similar(grad_b)
+    dc_buf = similar(grad_c)
+    dd_buf = similar(grad_d)
+    dt_buf = similar(grad_t)
+    dy_buf = similar(grad_y)
+    dσ2_buf = similar(grad_σ2)
 
     function logl_pullback(Δ)
-        # println("test chainrules_rrule")
         scale = Δ
+        # In-place scaling - NO allocation
+        da_buf .= scale .* grad_a
+        db_buf .= scale .* grad_b
+        dc_buf .= scale .* grad_c
+        dd_buf .= scale .* grad_d
+        dt_buf .= scale .* grad_t
+        dy_buf .= scale .* grad_y
+        dσ2_buf .= scale .* grad_σ2
+
         return (
-            ChainRulesCore.NoTangent(),          # for logl function itself
-            scale .* grad_a,                     # ∂ℒ/∂a
-            scale .* grad_b,                     # ∂ℒ/∂b
-            scale .* grad_c,                     # ∂ℒ/∂c
-            scale .* grad_d,                     # ∂ℒ/∂d
-            scale .* grad_t,                     # ∂ℒ/∂t
-            scale .* grad_y,                     # ∂ℒ/∂y
-            scale .* grad_σ2                     # ∂ℒ/∂σ2
+            ChainRulesCore.NoTangent(),  # for logl function itself
+            da_buf,                      # ∂ℒ/∂a
+            db_buf,                      # ∂ℒ/∂b
+            dc_buf,                      # ∂ℒ/∂c
+            dd_buf,                      # ∂ℒ/∂d
+            dt_buf,                      # ∂ℒ/∂t
+            dy_buf,                      # ∂ℒ/∂y
+            dσ2_buf                      # ∂ℒ/∂σ2
         )
     end
 
@@ -146,7 +183,12 @@ function EnzymeRules.augmented_primal(
 
     N = length(y_p)
     J = length(a_p)
-    ws = Workspace(eltype(a_p), J, N)
+    T = eltype(a_p)
+
+    # Use cached workspace to avoid allocation
+    ws = get_workspace(T, J, N)
+    reset_workspace!(ws)
+
     # println("we are in the primal")
     L = forward_full!(
         ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws,

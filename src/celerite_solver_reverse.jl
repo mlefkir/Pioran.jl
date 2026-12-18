@@ -23,12 +23,12 @@ end
         Matrix{T}(undef, R, N),      # V
         Matrix{T}(undef, R, N-1),    # P
         Vector{T}(undef, N),         # D
-        Vector{T}(undef, R),      # f
-        Vector{T}(undef, R),      # g
+        Vector{T}(undef, R),         # f
+        Vector{T}(undef, R),         # g
         Matrix{T}(undef, R, N),      # G_ws
         Matrix{T}(undef, R, N),      # F_ws
-        Matrix{T}(undef, R, R),           # S_n
-        Array{T}(undef, R, R, N-1),           # S_n_ws is of N-2 length because we only loop over N-1
+        Matrix{T}(undef, R, R),      # S_n
+        Array{T}(undef, R, R, N-1),  # S_n_ws
         Vector{T}(undef, N),         # z
         Matrix{T}(undef, R, N),      # Ū
         Matrix{T}(undef, R, N),      # W̄
@@ -36,12 +36,52 @@ end
     )
 end
 
+# ============================================================
+# Workspace Cache for avoiding allocations
+# ============================================================
+const WORKSPACE_CACHE = Dict{Tuple{Int,Int,Type}, Workspace}()
+
+"""
+    get_workspace(T::Type, J::Int, N::Int) -> Workspace{T}
+
+Retrieve or create a cached workspace for the given dimensions.
+This avoids allocating large arrays on every gradient call.
+"""
+function get_workspace(T::Type, J::Int, N::Int)
+    key = (J, N, T)
+    get!(WORKSPACE_CACHE, key) do
+        Workspace(T, J, N)
+    end
+end
+
+"""
+    reset_workspace!(ws::Workspace)
+
+Reset mutable workspace arrays to zero for reuse.
+"""
+function reset_workspace!(ws::Workspace{T}) where T
+    R = size(ws.U, 1)
+    N = size(ws.U, 2)
+
+    # Reset arrays that are overwritten in forward pass
+    fill!(ws.S_n, zero(T))
+    fill!(ws.S_n_ws, zero(T))
+    fill!(ws.Ū, zero(T))
+    fill!(ws.W̄, zero(T))
+    fill!(ws.P̄, zero(T))
+    fill!(ws.G_ws, zero(T))
+    fill!(ws.F_ws, zero(T))
+    fill!(ws.f, zero(T))
+    fill!(ws.g, zero(T))
+    # Note: U, V, P, D, z are fully overwritten in forward_full!
+end
+
 function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, Ȳ::AbstractVector{T}, D::AbstractVector{T}, z::AbstractVector{T}, F::AbstractMatrix{T}, G::AbstractMatrix{T}, Ū::AbstractMatrix{T}, P̄::AbstractMatrix{T}, W̄::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, t::AbstractVector{T}, a, b, c, d) where T
     # init matrix
     R, N = size(U)
     J = length(a)
-    S̄ = Matrix{Float64}(undef, R, R)
-    Ḡ = zeros(R)
+    S̄ = Matrix{T}(undef, R, R)
+    Ḡ = zeros(T, R)
 
     # gradients
     grad_a = Vector{T}(undef, J)
@@ -223,6 +263,24 @@ function reverse_pass(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::Abs
     grad_a, grad_b, grad_c, grad_d, grad_t, grad_y,grad_σ2 = reverse_full!(ws.U, ws.V, ws.P, copy(y), ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d)
 
     return ℒ, grad_a,grad_b, grad_c, grad_d, grad_t, grad_y,grad_σ2
+end
+
+# ============================================================
+# Cached version for Mooncake/Enzyme - avoids workspace allocation
+# ============================================================
+function reverse_pass_cached(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::AbstractVector)
+    N = length(y)
+    J = length(a)
+    T = eltype(a)
+
+    ws = get_workspace(T, J, N)
+    #reset_workspace!(ws)
+
+    ℒ = forward_full!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2)
+
+    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2 = reverse_full!(ws.U, ws.V, ws.P, copy(y), ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d)
+
+    return ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2
 end
 
 function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, D::AbstractVector{T}, S_n::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, z::AbstractVector{T}, f::AbstractVector{T}, g::AbstractVector{T}, G_ws::AbstractMatrix{T}, F_ws::AbstractMatrix{T}, a, b, c, d, t::AbstractVector{T}, y::AbstractVector{T}, σ2::AbstractVector{T}) where T

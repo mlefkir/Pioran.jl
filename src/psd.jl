@@ -1,5 +1,42 @@
 using Pioran: SHO, Exp, Celerite
 
+# -----------------------------------------------------------------------------
+# Caching for spectral points and matrices
+# These depend only on (J, f0, fM, basis_function) and can be reused
+# -----------------------------------------------------------------------------
+const SPECTRAL_CACHE = Dict{Tuple{Int,Float64,Float64,String}, Tuple{Vector{Float64}, Matrix{Float64}}}()
+
+"""
+    get_spectral_cache(J, f0, fM, basis_function)
+
+Get cached spectral points and matrix for given parameters, or compute and cache them.
+"""
+function get_spectral_cache(J::Int, f0::T, fM::T, basis_function::String = "SHO") where T
+    key = (J, Float64(f0), Float64(fM), basis_function)
+    if haskey(SPECTRAL_CACHE, key)
+        return SPECTRAL_CACHE[key]
+    end
+
+    spectral_points = Vector{T}(undef, J)
+    spectral_matrix = Matrix{T}(undef, J, J)
+    init_psd_decomp!(spectral_points, spectral_matrix, J, f0, fM, basis_function = basis_function)
+
+    # Store as Float64 for cache key consistency (the actual values are type T)
+    cached_points = Vector{Float64}(spectral_points)
+    cached_matrix = Matrix{Float64}(spectral_matrix)
+    SPECTRAL_CACHE[key] = (cached_points, cached_matrix)
+
+    return (spectral_points, spectral_matrix)
+end
+
+"""
+    clear_spectral_cache()
+Clear the spectral cache.
+"""
+function clear_spectral_cache()
+    empty!(SPECTRAL_CACHE)
+end
+
 """
      convert_feature(psd_feature)
 
@@ -127,7 +164,7 @@ Get the coefficients of the approximated PSD
 - `amplitudes::Vector{Real}`: the amplitudes of the basis functions
 """
 function get_approx_coefficients(psd_model::PowerSpectralDensity, f0::T, fM::T; n_components::Int64 = 20, basis_function::String = "SHO") where T
-    spectral_points, spectral_matrix = build_approx(n_components, f0, fM, basis_function = basis_function)
+    spectral_points, spectral_matrix = get_spectral_cache(n_components, f0, fM, basis_function)
 
     psd_normalised = get_normalised_psd(psd_model, spectral_points)[1]
     amplitudes = psd_decomp(psd_normalised, spectral_matrix)
@@ -150,7 +187,7 @@ Return the approximated PSD. This is essentially to check that the model and the
 - `individual::Bool=false`: return the individual components
 """
 function approximated_psd(f, psd_model::PowerSpectralDensity, f0::T, fM::T; n_components::Int64 = 20, norm::T = 1.0, basis_function::String = "SHO", individual = false) where T
-    spectral_points, spectral_matrix = build_approx(n_components, f0, fM, basis_function = basis_function)
+    spectral_points, spectral_matrix = get_spectral_cache(n_components, f0, fM, basis_function)
     psd_normalised = get_normalised_psd(psd_model, spectral_points)[1]
     amplitudes = psd_decomp(psd_normalised, spectral_matrix)
 
@@ -215,7 +252,7 @@ function approx(psd_model::PowerSpectralDensity, f_min::T, f_max::T, n_component
 
     f0 = f_min / S_low
     fM = f_max * S_high
-    spectral_points, spectral_matrix = build_approx(n_components, f0, fM, basis_function = basis_function)
+    spectral_points, spectral_matrix = get_spectral_cache(n_components, f0, fM, basis_function)
 
     # get the psd of the continuum
     psd_continuum, psd_features = separate_psd(psd_model)
