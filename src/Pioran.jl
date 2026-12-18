@@ -16,7 +16,6 @@ using CairoMakie
 using LombScargle
 using Mooncake
 using ChainRulesCore
-using Mooncake
 
 export SHO, Celerite, Exp, CARMA
 export SingleBendingPowerLaw, DoubleBendingPowerLaw, PowerLaw, Lorentzian, QPO, approx
