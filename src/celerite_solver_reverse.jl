@@ -14,6 +14,18 @@ struct Workspace{T}
     Ū::Matrix{T}
     W̄::Matrix{T}
     P̄::Matrix{T}
+
+    # Pre-allocated buffers for reverse pass (avoid allocations)
+    S̄::Matrix{T}
+    Ḡ::Vector{T}
+    grad_a::Vector{T}
+    grad_b::Vector{T}
+    grad_c::Vector{T}
+    grad_d::Vector{T}
+    grad_t::Vector{T}
+    grad_y::Vector{T}
+    ā::Vector{T}
+    y_copy::Vector{T}  # copy of y for reverse pass
 end
 
 @inline function Workspace(T::Type, J::Int, N::Int)
@@ -33,6 +45,16 @@ end
         Matrix{T}(undef, R, N),      # Ū
         Matrix{T}(undef, R, N),      # W̄
         Matrix{T}(undef, R, N-1),    # P̄
+        Matrix{T}(undef, R, R),      # S̄ (pre-allocated for reverse)
+        Vector{T}(undef, R),         # Ḡ (pre-allocated for reverse)
+        Vector{T}(undef, J),         # grad_a
+        Vector{T}(undef, J),         # grad_b
+        Vector{T}(undef, J),         # grad_c
+        Vector{T}(undef, J),         # grad_d
+        Vector{T}(undef, N),         # grad_t
+        Vector{T}(undef, N),         # grad_y
+        Vector{T}(undef, N),         # ā
+        Vector{T}(undef, N),         # y_copy
     )
 end
 
@@ -60,37 +82,37 @@ end
 Reset mutable workspace arrays to zero for reuse.
 """
 function reset_workspace!(ws::Workspace{T}) where T
-    R = size(ws.U, 1)
-    N = size(ws.U, 2)
+#     R = size(ws.U, 1)
+#     N = size(ws.U, 2)
 
-    # Reset arrays that are overwritten in forward pass
-    fill!(ws.S_n, zero(T))
-    fill!(ws.S_n_ws, zero(T))
-    fill!(ws.Ū, zero(T))
-    fill!(ws.W̄, zero(T))
-    fill!(ws.P̄, zero(T))
-    fill!(ws.G_ws, zero(T))
-    fill!(ws.F_ws, zero(T))
-    fill!(ws.f, zero(T))
-    fill!(ws.g, zero(T))
-    # Note: U, V, P, D, z are fully overwritten in forward_full!
+#     # Reset arrays that are overwritten in forward pass
+#     fill!(ws.S_n, zero(T))
+#     fill!(ws.S_n_ws, zero(T))
+#     fill!(ws.Ū, zero(T))
+#     fill!(ws.W̄, zero(T))
+#     fill!(ws.P̄, zero(T))
+#     fill!(ws.G_ws, zero(T))
+#     fill!(ws.F_ws, zero(T))
+#     fill!(ws.f, zero(T))
+#     fill!(ws.g, zero(T))
+#     # Note: U, V, P, D, z are fully overwritten in forward_full!
+
+#     # Reset reverse pass buffers
+#     fill!(ws.S̄, zero(T))
+    fill!(ws.Ḡ, zero(T))
+#     fill!(ws.grad_a, zero(T))
+#     fill!(ws.grad_b, zero(T))
+#     fill!(ws.grad_c, zero(T))
+#     fill!(ws.grad_d, zero(T))
+#     fill!(ws.grad_t, zero(T))
+#     fill!(ws.grad_y, zero(T))
+#     fill!(ws.ā, zero(T))
 end
 
-function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, Ȳ::AbstractVector{T}, D::AbstractVector{T}, z::AbstractVector{T}, F::AbstractMatrix{T}, G::AbstractMatrix{T}, Ū::AbstractMatrix{T}, P̄::AbstractMatrix{T}, W̄::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, t::AbstractVector{T}, a, b, c, d) where T
-    # init matrix
+function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, Ȳ::AbstractVector{T}, D::AbstractVector{T}, z::AbstractVector{T}, F::AbstractMatrix{T}, G::AbstractMatrix{T}, Ū::AbstractMatrix{T}, P̄::AbstractMatrix{T}, W̄::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, t::AbstractVector{T}, a, b, c, d, S̄::AbstractMatrix{T}, Ḡ::AbstractVector{T}, grad_a::AbstractVector{T}, grad_b::AbstractVector{T}, grad_c::AbstractVector{T}, grad_d::AbstractVector{T}, grad_t::AbstractVector{T}, grad_y::AbstractVector{T}, ā::AbstractVector{T}) where T
+    # init matrix - use pre-allocated buffers
     R, N = size(U)
     J = length(a)
-    S̄ = Matrix{T}(undef, R, R)
-    Ḡ = zeros(T, R)
-
-    # gradients
-    grad_a = Vector{T}(undef, J)
-    grad_b = Vector{T}(undef, J)
-    grad_c = Vector{T}(undef, J)
-    grad_d = Vector{T}(undef, J)
-    grad_t = Vector{T}(undef, N)
-    grad_y = Vector{T}(undef, N)
-    ā = Vector{T}(undef, N)
 
     @inbounds begin
         for n in 1:(N-1)
@@ -247,7 +269,19 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
         end
 
     end
-    return -0.5*grad_a, -0.5*grad_b, -0.5*grad_c, -0.5*grad_d, -0.5*grad_t, -0.5*grad_y,-0.5*ā
+    # Scale gradients in-place (no allocation)
+    @inbounds for j in 1:J
+        grad_a[j] *= -0.5
+        grad_b[j] *= -0.5
+        grad_c[j] *= -0.5
+        grad_d[j] *= -0.5
+    end
+    @inbounds for n in 1:N
+        grad_t[n] *= -0.5
+        grad_y[n] *= -0.5
+        ā[n] *= -0.5
+    end
+    return grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, ā
 
 end
 
@@ -260,9 +294,15 @@ function reverse_pass(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::Abs
 
     ℒ = forward_full!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2)
 
-    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y,grad_σ2 = reverse_full!(ws.U, ws.V, ws.P, copy(y), ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d)
+    # Copy y to pre-allocated buffer (avoids allocation in reverse_full!)
+    ws.y_copy .= y
 
-    return ℒ, grad_a,grad_b, grad_c, grad_d, grad_t, grad_y,grad_σ2
+    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2 = reverse_full!(
+        ws.U, ws.V, ws.P, ws.y_copy, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d,
+        ws.S̄, ws.Ḡ, ws.grad_a, ws.grad_b, ws.grad_c, ws.grad_d, ws.grad_t, ws.grad_y, ws.ā
+    )
+
+    return ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2
 end
 
 # ============================================================
@@ -274,11 +314,17 @@ function reverse_pass_cached(a, b, c, d, t::AbstractVector, y::AbstractVector, �
     T = eltype(a)
 
     ws = get_workspace(T, J, N)
-    #reset_workspace!(ws)
+    reset_workspace!(ws)
 
     ℒ = forward_full!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2)
 
-    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2 = reverse_full!(ws.U, ws.V, ws.P, copy(y), ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d)
+    # Copy y to pre-allocated buffer (avoids allocation)
+    ws.y_copy .= y
+
+    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2 = reverse_full!(
+        ws.U, ws.V, ws.P, ws.y_copy, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d,
+        ws.S̄, ws.Ḡ, ws.grad_a, ws.grad_b, ws.grad_c, ws.grad_d, ws.grad_t, ws.grad_y, ws.ā
+    )
 
     return ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2
 end

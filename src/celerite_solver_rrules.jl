@@ -40,14 +40,6 @@ function Mooncake.rrule!!(
 #reverse_pass
     y_fdata = Mooncake.fdata(Mooncake.zero_tangent(ℒ))
 
-    # Pre-allocate gradient buffers to avoid allocation in pullback
-    da_buf = similar(grad_a)
-    db_buf = similar(grad_b)
-    dc_buf = similar(grad_c)
-    dd_buf = similar(grad_d)
-    dt_buf = similar(grad_t)
-    dy_buf = similar(grad_y)
-    dσ2_buf = similar(grad_σ2)
 
     # Pullback - uses pre-allocated buffers
     function pb!!(y_rdata)
@@ -55,36 +47,27 @@ function Mooncake.rrule!!(
         cr_tangent = Mooncake.to_cr_tangent(Mooncake.tangent(y_fdata, y_rdata))
         scale = cr_tangent
 
-        # In-place scaling - NO allocation
-        da_buf .= scale .* grad_a
-        db_buf .= scale .* grad_b
-        dc_buf .= scale .* grad_c
-        dd_buf .= scale .* grad_d
-        dt_buf .= scale .* grad_t
-        dy_buf .= scale .* grad_y
-        dσ2_buf .= scale .* grad_σ2
-
         # Convert gradients to Mooncake tangents
         da = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(a), Mooncake.instantiate(Mooncake.lazy_zero_rdata(a_p)), da_buf
+            Mooncake.tangent(a), Mooncake.instantiate(Mooncake.lazy_zero_rdata(a_p)), scale .* grad_a
         )
         db = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(b), Mooncake.instantiate(Mooncake.lazy_zero_rdata(b_p)), db_buf
+            Mooncake.tangent(b), Mooncake.instantiate(Mooncake.lazy_zero_rdata(b_p)), scale .*grad_b
         )
         dc = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(c), Mooncake.instantiate(Mooncake.lazy_zero_rdata(c_p)), dc_buf
+            Mooncake.tangent(c), Mooncake.instantiate(Mooncake.lazy_zero_rdata(c_p)), scale .*grad_c
         )
         dd = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(d), Mooncake.instantiate(Mooncake.lazy_zero_rdata(d_p)), dd_buf
+            Mooncake.tangent(d), Mooncake.instantiate(Mooncake.lazy_zero_rdata(d_p)), scale .*grad_d
         )
         dt = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(t), Mooncake.instantiate(Mooncake.lazy_zero_rdata(t_p)), dt_buf
+            Mooncake.tangent(t), Mooncake.instantiate(Mooncake.lazy_zero_rdata(t_p)), scale.*grad_t
         )
         dy = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(y), Mooncake.instantiate(Mooncake.lazy_zero_rdata(y_p)), dy_buf
+            Mooncake.tangent(y), Mooncake.instantiate(Mooncake.lazy_zero_rdata(y_p)), scale .*grad_y
         )
         dσ2 = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(σ2), Mooncake.instantiate(Mooncake.lazy_zero_rdata(σ2_p)), dσ2_buf
+            Mooncake.tangent(σ2), Mooncake.instantiate(Mooncake.lazy_zero_rdata(σ2_p)), scale.*grad_σ2
         )
 
         return (
