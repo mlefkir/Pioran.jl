@@ -78,6 +78,9 @@ function get_workspace(T::Type, J::Int, N::Int)
         Workspace(T, J, N)
     end
 end
+function clear_workspace_cache()
+    empty!(WORKSPACE_CACHE)
+end
 
 """
     reset_workspace!(ws::Workspace)

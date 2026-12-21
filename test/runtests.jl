@@ -4,6 +4,7 @@ using Test
 @testset "Pioran.jl" begin
     # Write your tests here.
     include("test_likelihood.jl")
+    include("test_grad_likelihood.jl")
     include("test_prediction.jl")
     include("test_covariancefunctions.jl")
     include("test_acvf.jl")

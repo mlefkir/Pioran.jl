@@ -29,19 +29,14 @@ function Mooncake.rrule!!(
         Mooncake.primal(d), Mooncake.primal(t), Mooncake.primal(y), Mooncake.primal(σ2)
     )
 
-    da, db, dc, dd, dt, dy, dσ2 = (
-        Mooncake.tangent(a), Mooncake.tangent(b), Mooncake.tangent(c),
-        Mooncake.tangent(d), Mooncake.tangent(t), Mooncake.tangent(y), Mooncake.tangent(σ2)
-    )
-
     function pb!!(y_rdata::Float64)
-        da .+= y_rdata .* grad_a
-        db .+= y_rdata .* grad_b
-        dc .+= y_rdata .* grad_c
-        dd .+= y_rdata .* grad_d
-        dt .+= y_rdata .* grad_t
-        dy .+= y_rdata .* grad_y
-        dσ2 .+= y_rdata .* grad_σ2
+        a.dx .+= y_rdata .* grad_a
+        b.dx .+= y_rdata .* grad_b
+        c.dx .+= y_rdata .* grad_c
+        d.dx .+= y_rdata .* grad_d
+        t.dx .+= y_rdata .* grad_t
+        y.dx .+= y_rdata .* grad_y
+        σ2.dx .+= y_rdata .* grad_σ2
 
         return ntuple(_ -> Mooncake.NoRData(), Val(8))
     end
