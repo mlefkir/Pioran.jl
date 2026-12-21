@@ -86,13 +86,13 @@ function init_psd_decomp!(spectral_points::AbstractVector{<:T}, spectral_matrix:
     if basis_function == "SHO"
         @inbounds for j in 1:J
             @inbounds for k in 1:J
-                spectral_matrix[j, k] = 1 / (1 + (spectral_points[j] / spectral_points[k])^4)
+                spectral_matrix[k, j] = 1 / (1 + (spectral_points[k] / spectral_points[j])^4)
             end
         end
     elseif basis_function == "DRWCelerite"
         @inbounds for j in 1:J
             @inbounds for k in 1:J
-                spectral_matrix[j, k] = 1 / (1 + (spectral_points[j] / spectral_points[k])^6)
+                spectral_matrix[k, j] = 1 / (1 + (spectral_points[k] / spectral_points[j])^6)
             end
         end
     else
@@ -127,7 +127,8 @@ Get the coefficients of the approximated PSD
 - `amplitudes::Vector{Real}`: the amplitudes of the basis functions
 """
 function get_approx_coefficients(psd_model::PowerSpectralDensity, f0::T, fM::T; n_components::Int64 = 20, basis_function::String = "SHO") where T
-    spectral_points, spectral_matrix = get_spectral_cache(n_components, f0, fM, basis_function)
+    # spectral_points, spectral_matrix = get_spectral_cache(n_components, f0, fM, basis_function)
+    spectral_points, spectral_matrix = build_approx(n_components, f0, fM, basis_function = basis_function)
 
     psd_normalised = get_normalised_psd(psd_model, spectral_points)[1]
     amplitudes = psd_decomp(psd_normalised, spectral_matrix)
@@ -150,7 +151,9 @@ Return the approximated PSD. This is essentially to check that the model and the
 - `individual::Bool=false`: return the individual components
 """
 function approximated_psd(f, psd_model::PowerSpectralDensity, f0::T, fM::T; n_components::Int64 = 20, norm::T = 1.0, basis_function::String = "SHO", individual = false) where T
-    spectral_points, spectral_matrix = get_spectral_cache(n_components, f0, fM, basis_function)
+    # spectral_points, spectral_matrix = get_spectral_cache(n_components, f0, fM, basis_function)
+        spectral_points, spectral_matrix = build_approx(n_components, f0, fM, basis_function = basis_function)
+
     psd_normalised = get_normalised_psd(psd_model, spectral_points)[1]
     amplitudes = psd_decomp(psd_normalised, spectral_matrix)
 
@@ -278,7 +281,7 @@ function approx(psd_model::PowerSpectralDensity, f_min::T, f_max::T, n_component
                 [aa; 2 * cov_features[1, :]],
                 [bb; 2 * cov_features[2, :]],
                 [cc; cov_features[3, :]],
-                [dd; cov_features[4, :]],vcat(fill(false,n_components),fill(true,n_components))
+                [dd; cov_features[4, :]]
             )
         end
     else
