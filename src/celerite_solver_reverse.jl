@@ -24,6 +24,9 @@ struct Workspace{T}
     grad_y::Vector{T}
     ā::Vector{T}
     y_copy::Vector{T}  # copy of y for reverse pass
+    co_::Matrix{T}
+    si_::Matrix{T}
+
 end
 
 @inline function Workspace(T::Type, J::Int, N::Int)
@@ -53,6 +56,8 @@ end
         Vector{T}(undef, N),         # grad_y
         Vector{T}(undef, N),         # ā
         Vector{T}(undef, N),         # y_copy
+        Matrix{T}(undef, J, N),      # co_
+        Matrix{T}(undef, J, N),      # si_
     )
 end
 
@@ -83,7 +88,7 @@ function reset_workspace!(ws::Workspace{T}) where T
     fill!(ws.Ḡ, zero(T)) # only rest one array
 end
 
-function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, Ȳ::AbstractVector{T}, D::AbstractVector{T}, z::AbstractVector{T}, F::AbstractMatrix{T}, G::AbstractMatrix{T}, Ū::AbstractMatrix{T}, P̄::AbstractMatrix{T}, W̄::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, t::AbstractVector{T}, a, b, c, d, S̄::AbstractMatrix{T}, Ḡ::AbstractVector{T}, grad_a::AbstractVector{T}, grad_b::AbstractVector{T}, grad_c::AbstractVector{T}, grad_d::AbstractVector{T}, grad_t::AbstractVector{T}, grad_y::AbstractVector{T}, ā::AbstractVector{T}) where T
+function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, Ȳ::AbstractVector{T}, D::AbstractVector{T}, z::AbstractVector{T}, F::AbstractMatrix{T}, G::AbstractMatrix{T}, Ū::AbstractMatrix{T}, P̄::AbstractMatrix{T}, W̄::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, t::AbstractVector{T}, a, b, c, d, S̄::AbstractMatrix{T}, Ḡ::AbstractVector{T}, grad_a::AbstractVector{T}, grad_b::AbstractVector{T}, grad_c::AbstractVector{T}, grad_d::AbstractVector{T}, grad_t::AbstractVector{T}, grad_y::AbstractVector{T}, ā::AbstractVector{T}, co_::AbstractMatrix{T}, si_::AbstractMatrix{T}) where T
     # init matrix - use pre-allocated buffers
     R, N = size(U)
     J = length(a)
@@ -113,7 +118,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             W̄[j, N] = zero(T)
             Ḡ[j] = zero(T)
             for k in 1:R
-                S̄[j, k] = zero(T)
+                S̄[k,j] = zero(T)
             end
         end
 
@@ -132,7 +137,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
         for n in N:-1:2
             tn = t[n]
             for j in 1:R
-                Ū[j, n] += -P[j, n-1] * F[j, n] * Ȳ[n]
+                Ū[j, n] -= P[j, n-1] * F[j, n] * Ȳ[n]
                 Ḡ[j] -= U[j, n] * Ȳ[n]
                 P̄[j, n-1] += F[j, n] * Ḡ[j]
                 Ḡ[j] = P[j, n-1] * Ḡ[j]
@@ -150,10 +155,10 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
                 acc = zero(T)
                 val = W̄[j, n] + ā[n] * U[j, n]
                 @simd for k in 1:R
-                    acc += S_n_ws[j, k, n-1] * P[k, n-1] * (W̄[k, n] + 2 * ā[n] * U[k, n])
-                    S̄[j, k] -= val * U[k, n]
+                    acc += S_n_ws[k, j, n-1] * P[k, n-1] * (W̄[k, n] + 2 * ā[n] * U[k, n])
+                    S̄[k,j] -= val * U[k, n] # originally S̄[j,k]=  can I just reverse the indexes???? If so huge perf gain?!?
                 end
-                Ū[j, n] += -P[j, n-1] * acc
+                Ū[j, n] -= P[j, n-1] * acc
             end
 
             for j in 1:R        # 3
@@ -162,23 +167,25 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
                 acc_V = zero(T)
                 Pj = P[j, n-1]
                 vnj = V[j, n-1]
-                @simd for k in 1:R
-                    Sjk = S̄[j, k]
+                for k in 1:R
                     Skj = S̄[k, j]
                     Pk = P[k, n-1]
-                    vk = V[k, n-1]
-                    acc_P += Sjk * Pk * S_n_ws[k, j, n-1] + S_n_ws[j, k, n-1] * Pk * Skj
-                    acc_a += Sjk * Pk * Pj * vk
-                    acc_V += (Sjk + Skj) * vk * Pk * Pj
+                    vkPj = V[k, n-1]*Pj
+                    buff = (S̄[j, k] + Skj)*Pk
+
+                    acc_P += buff*S_n_ws[k, j, n-1]
+                    acc_a += Skj * Pk * vkPj # changed to Skj due to line with reveersed in previous loop
+                    acc_V += buff * vkPj
                 end
-                P̄[j, n-1] += acc_P
+                P̄[j, n-1] = (P̄[j, n-1] + acc_P) * Pj
+                # P̄[j, n-1] *=Pj
                 ā[n-1] += vnj * acc_a
                 W̄[j, n-1] = W̄[j, n-1] / D[n-1] + acc_V
             end
 
             for j in 1:R
                 @simd for k in 1:R
-                    S̄[j, k] *= P[j, n-1] * P[k, n-1]
+                    S̄[k, j] *= P[j, n-1] * P[k, n-1]
                 end
             end
 
@@ -186,29 +193,29 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             for j in 1:J
                 oj = 2j - 1
                 ej = 2j
-                co = cos(d[j] * tn)
-                si = sin(d[j] * tn)
 
                 # grad a and b
-                grad_a[j] += Ū[oj, n] * co + Ū[ej, n] * si + ā[n]
-                grad_b[j] += Ū[oj, n] * si - Ū[ej, n] * co
+                grad_a[j] += Ū[oj, n] * co_[j, n] + Ū[ej, n] * si_[j, n] + ā[n]
+                grad_b[j] += Ū[oj, n] * si_[j, n] - Ū[ej, n] * co_[j, n]
 
                 # grad d
-                buff_d = -Ū[oj, n] * U[ej, n] + Ū[ej, n] * U[oj, n] - W̄[oj, n] * sin(d[j] * tn) + W̄[ej, n] * cos(d[j] * tn)
+                buff_d = -Ū[oj, n] * U[ej, n] + Ū[ej, n] * U[oj, n] - W̄[oj, n] * si_[j, n] + W̄[ej, n] * co_[j, n]
                 grad_d[j] += buff_d * tn
 
                 # grad t
                 buff_t += d[j] * buff_d
 
+                # grad_c[j] -= ifelse(n<N, (t[n+1] - tn) * (P̄[oj, n] + P̄[ej, n]), zero(T))
+                # buff += ifelse(n<N, c[j] * (P̄[oj, n] + P̄[ej, n]), zero(T))
                 # grad c
-                grad_c[j] -= ifelse(n<N, (t[n+1] - tn) * (P̄[oj, n] * P[oj, n] + P̄[ej, n] * P[ej, n]), zero(T))
-
-                buff += ifelse(n<N, c[j] * (P̄[oj, n] * P[oj, n] + P̄[ej, n] * P[ej, n]), zero(T))
-
+                if n!=N
+                    buff_c =  (P̄[oj, n] + P̄[ej, n])
+                    grad_c[j] -= (t[n+1] - tn) *buff_c
+                    buff +=  c[j] * buff_c
+                end
             end
-            grad_t[n] += buff
+            grad_t[n] += buff+buff_t
             grad_t[n+1] -= buff
-            grad_t[n] += buff_t
 
         end
         for j in 1:R
@@ -220,7 +227,6 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
 
         tn = t[1]
         dt = t[2] - tn
-        n = 1
         buff, buff_t = zero(T), zero(T)
         for j in 1:J
             oj = 2j - 1
@@ -228,20 +234,19 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
 
             grad_a[j] += ā[1]
 
-            buff_d = -Ū[oj, n] * U[ej, n] + Ū[ej, n] * U[oj, n] - W̄[oj, n] * sin(d[j] * tn) + W̄[ej, n] * cos(d[j] * tn)
+            buff_d = -Ū[oj, 1] * U[ej, 1] + Ū[ej, 1] * U[oj, 1] - W̄[oj, 1] * si_[j, 1] + W̄[ej, 1] * co_[j, 1]
 
-            buff_t += d[j] *buff_d
+            buff_t += d[j] * buff_d
             grad_d[j] += buff_d * tn
 
             # grad c
-            buff1 = (P̄[oj, n] * P[oj, n] + P̄[ej, n] * P[ej, n])
+            buff1 = P̄[oj, 1] + P̄[ej, 1]
             buff += c[j] * buff1
             grad_c[j] -= dt * buff1
         end
         # grad t
-        grad_t[1] += buff
+        grad_t[1] += buff+buff_t
         grad_t[2] -= buff
-        grad_t[1] += buff_t
 
 
     end
@@ -257,8 +262,7 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
         grad_y[n] *= -0.5
         ā[n] *= -0.5
     end
-    return grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, ā
-
+    return nothing
 end
 
 function reverse_pass(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::AbstractVector)
@@ -274,12 +278,12 @@ function reverse_pass(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::Abs
     # Copy y to pre-allocated buffer (avoids allocation in reverse_full!)
     ws.y_copy .= y
 
-    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2 = reverse_full!(
+    reverse_full!(
         ws.U, ws.V, ws.P, ws.y_copy, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d,
         ws.S̄, ws.Ḡ, ws.grad_a, ws.grad_b, ws.grad_c, ws.grad_d, ws.grad_t, ws.grad_y, ws.ā
     )
 
-    return ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2
+    return ℒ, ws.grad_a, ws.grad_b, ws.grad_c, ws.grad_d, ws.grad_t, ws.grad_y, ws.ā
 end
 
 # ============================================================
@@ -293,20 +297,20 @@ function reverse_pass_cached(a, b, c, d, t::AbstractVector, y::AbstractVector, �
     ws = get_workspace(T, J, N)
     reset_workspace!(ws)
 
-    ℒ = forward_full!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2)
+    ℒ = forward_full!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2, ws.co_, ws.si_)
 
     # Copy y to pre-allocated buffer (avoids allocation)
     ws.y_copy .= y
 
-    grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2 = reverse_full!(
+    reverse_full!(
         ws.U, ws.V, ws.P, ws.y_copy, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d,
-        ws.S̄, ws.Ḡ, ws.grad_a, ws.grad_b, ws.grad_c, ws.grad_d, ws.grad_t, ws.grad_y, ws.ā
+        ws.S̄, ws.Ḡ, ws.grad_a, ws.grad_b, ws.grad_c, ws.grad_d, ws.grad_t, ws.grad_y, ws.ā, ws.co_, ws.si_
     )
 
-    return ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2
+    return ℒ, ws.grad_a, ws.grad_b, ws.grad_c, ws.grad_d, ws.grad_t, ws.grad_y, ws.ā
 end
 
-function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, D::AbstractVector{T}, S_n::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, z::AbstractVector{T}, f::AbstractVector{T}, g::AbstractVector{T}, G_ws::AbstractMatrix{T}, F_ws::AbstractMatrix{T}, a, b, c, d, t::AbstractVector{T}, y::AbstractVector{T}, σ2::AbstractVector{T}) where T
+function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, D::AbstractVector{T}, S_n::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, z::AbstractVector{T}, f::AbstractVector{T}, g::AbstractVector{T}, G_ws::AbstractMatrix{T}, F_ws::AbstractMatrix{T}, a, b, c, d, t::AbstractVector{T}, y::AbstractVector{T}, σ2::AbstractVector{T}, co_::AbstractMatrix{T}, si_::AbstractMatrix{T}) where T
     suma = sum(a)
 
     J::Int64 = length(a)
@@ -333,6 +337,9 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
         @turbo for j in 1:J
             co = cos(d[j] * t1)
             si = sin(d[j] * t1)
+            co_[j, 1] = co
+            si_[j, 1] = si
+
 
             V[2j, 1] = si * buff
             V[2j-1, 1] = co * buff
@@ -341,8 +348,8 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             U[2j-1, 1] = a[j] * co + b[j] * si
 
             for k in 1:R
-                S_n[2j, k] = zero(T)
-                S_n[2j-1, k] = zero(T)
+                S_n[k, 2j] = zero(T)
+                S_n[k, 2j-1] = zero(T)
             end
         end
 
@@ -356,6 +363,8 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
                 co = cos(d[j] * tn)
                 si = sin(d[j] * tn)
                 ec = exp(-c[j] * dt)
+                co_[j, n] = co
+                si_[j, n] = si
 
                 P[2j, n-1] = ec
                 P[2j-1, n-1] = ec
@@ -380,12 +389,10 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
                 for k in 1:(j-1)
                     uk = U[k, n]
 
-                    S_n_ws[j, k, n-1] = S_n[j, k] + dn * V[k, n-1]
-                    S_n_ws[k, j, n-1] = S_n_ws[j, k, n-1]
+                    S_n_ws[k, j, n-1] = S_n_ws[j, k, n-1] = S_n[k, j] + dn * V[k, n-1]
 
 
-                    r = Pnj * P[k, n-1] * S_n_ws[j, k, n-1]
-                    S_n[j, k] = r
+                    r = Pnj * P[k, n-1] * S_n_ws[k, j, n-1]
                     S_n[k, j] = r
 
                     v = uj * r

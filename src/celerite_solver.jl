@@ -76,8 +76,8 @@ See [Foreman-Mackey et al. (2017)](https://ui.adsabs.harvard.edu/abs/2017AJ....1
 
                 for k in 1:(j-1)
                     uk = U[k, n]
-                    r = ϕnj * ϕ[k, n-1] * (S_n[j, k] + dn * V[k, n-1])
-                    S_n[j, k] = r
+                    r = ϕnj * ϕ[k, n-1] * (S_n[k, j] + dn * V[k, n-1])
+                    S_n[k, j] = r
                     v = uj * r
                     V[k, n] -= v
                     vnj -= uk * r
