@@ -14,8 +14,6 @@ struct Workspace{T}
     Ū::Matrix{T}
     W̄::Matrix{T}
     P̄::Matrix{T}
-
-    # Pre-allocated buffers for reverse pass (avoid allocations)
     S̄::Matrix{T}
     Ḡ::Vector{T}
     grad_a::Vector{T}
@@ -45,8 +43,8 @@ end
         Matrix{T}(undef, R, N),      # Ū
         Matrix{T}(undef, R, N),      # W̄
         Matrix{T}(undef, R, N-1),    # P̄
-        Matrix{T}(undef, R, R),      # S̄ (pre-allocated for reverse)
-        Vector{T}(undef, R),         # Ḡ (pre-allocated for reverse)
+        Matrix{T}(undef, R, R),      # S̄
+        Vector{T}(undef, R),         # Ḡ
         Vector{T}(undef, J),         # grad_a
         Vector{T}(undef, J),         # grad_b
         Vector{T}(undef, J),         # grad_c
@@ -61,7 +59,7 @@ end
 # ============================================================
 # Workspace Cache for avoiding allocations
 # ============================================================
-const WORKSPACE_CACHE = Dict{Tuple{Int,Int,Type}, Workspace}()
+const WORKSPACE_CACHE = Dict{Tuple{Type,Int,Int},Workspace}()
 
 """
     get_workspace(T::Type, J::Int, N::Int) -> Workspace{T}
@@ -70,7 +68,7 @@ Retrieve or create a cached workspace for the given dimensions.
 This avoids allocating large arrays on every gradient call.
 """
 function get_workspace(T::Type, J::Int, N::Int)
-    key = (J, N, T)
+    key = (T, J, N)
     get!(WORKSPACE_CACHE, key) do
         Workspace(T, J, N)
     end
@@ -82,31 +80,7 @@ end
 Reset mutable workspace arrays to zero for reuse.
 """
 function reset_workspace!(ws::Workspace{T}) where T
-#     R = size(ws.U, 1)
-#     N = size(ws.U, 2)
-
-#     # Reset arrays that are overwritten in forward pass
-#     fill!(ws.S_n, zero(T))
-#     fill!(ws.S_n_ws, zero(T))
-#     fill!(ws.Ū, zero(T))
-#     fill!(ws.W̄, zero(T))
-#     fill!(ws.P̄, zero(T))
-#     fill!(ws.G_ws, zero(T))
-#     fill!(ws.F_ws, zero(T))
-#     fill!(ws.f, zero(T))
-#     fill!(ws.g, zero(T))
-#     # Note: U, V, P, D, z are fully overwritten in forward_full!
-
-#     # Reset reverse pass buffers
-#     fill!(ws.S̄, zero(T))
-    fill!(ws.Ḡ, zero(T))
-#     fill!(ws.grad_a, zero(T))
-#     fill!(ws.grad_b, zero(T))
-#     fill!(ws.grad_c, zero(T))
-#     fill!(ws.grad_d, zero(T))
-#     fill!(ws.grad_t, zero(T))
-#     fill!(ws.grad_y, zero(T))
-#     fill!(ws.ā, zero(T))
+    fill!(ws.Ḡ, zero(T)) # only rest one array
 end
 
 function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, Ȳ::AbstractVector{T}, D::AbstractVector{T}, z::AbstractVector{T}, F::AbstractMatrix{T}, G::AbstractMatrix{T}, Ū::AbstractMatrix{T}, P̄::AbstractMatrix{T}, W̄::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, t::AbstractVector{T}, a, b, c, d, S̄::AbstractMatrix{T}, Ḡ::AbstractVector{T}, grad_a::AbstractVector{T}, grad_b::AbstractVector{T}, grad_c::AbstractVector{T}, grad_d::AbstractVector{T}, grad_t::AbstractVector{T}, grad_y::AbstractVector{T}, ā::AbstractVector{T}) where T
@@ -116,9 +90,9 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
 
     @inbounds begin
         for n in 1:(N-1)
-            ā[n] = 1/D[n]
+            ā[n] = one(T)/D[n]
             grad_y[n] = z[n]
-            grad_t[n] = 0. # initialise gradients
+            grad_t[n] = zero(T) # initialise gradients
             for j in 1:R
                 W̄[j, n] = -P[j, n] * G[j, n] * Ȳ[n]
                 z[n] += V[j, n] * P[j, n] * G[j, n]
@@ -133,20 +107,26 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             ā[n] -= Ȳ[n] * z[n]
 
         end
-        ā[N] = 1/D[N]
-        for j in 1:R
-            Ū[j, 1] = W̄[j, N] = Ḡ[j] = 0
-
-            if j<=J
-                grad_a[j]=grad_b[j]=grad_c[j]=grad_d[j] = 0
-            end
+        ā[N] = one(T)/D[N]
+        @turbo for j in 1:R
+            Ū[j, 1] = zero(T)
+            W̄[j, N] = zero(T)
+            Ḡ[j] = zero(T)
             for k in 1:R
-                S̄[j, k] = 0
+                S̄[j, k] = zero(T)
             end
         end
+
+        @turbo for j in 1:J
+            grad_a[j] = zero(T)
+            grad_b[j] = zero(T)
+            grad_c[j] = zero(T)
+            grad_d[j] = zero(T)
+        end
+
         Ȳ[N] /= D[N]
         ā[N] -= Ȳ[N] * z[N]
-        grad_t[N] = 0
+        grad_t[N] = zero(T)
         grad_y[N] = z[N]
 
         for n in N:-1:2
@@ -167,9 +147,9 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             grad_y[n-1] += Ȳ[n-1]
 
             for j in 1:R         # 2
-                acc = 0.0
+                acc = zero(T)
                 val = W̄[j, n] + ā[n] * U[j, n]
-                for k in 1:R
+                @simd for k in 1:R
                     acc += S_n_ws[j, k, n-1] * P[k, n-1] * (W̄[k, n] + 2 * ā[n] * U[k, n])
                     S̄[j, k] -= val * U[k, n]
                 end
@@ -177,12 +157,12 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             end
 
             for j in 1:R        # 3
-                acc_P = 0.0
-                acc_a = 0.0
-                acc_V = 0.0
+                acc_P = zero(T)
+                acc_a = zero(T)
+                acc_V = zero(T)
                 Pj = P[j, n-1]
                 vnj = V[j, n-1]
-                for k in 1:R
+                @simd for k in 1:R
                     Sjk = S̄[j, k]
                     Skj = S̄[k, j]
                     Pk = P[k, n-1]
@@ -197,11 +177,12 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             end
 
             for j in 1:R
-                for k in 1:R
+                @simd for k in 1:R
                     S̄[j, k] *= P[j, n-1] * P[k, n-1]
                 end
             end
 
+            buff, buff_t = zero(T), zero(T)
             for j in 1:J
                 oj = 2j - 1
                 ej = 2j
@@ -212,71 +193,66 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
                 grad_a[j] += Ū[oj, n] * co + Ū[ej, n] * si + ā[n]
                 grad_b[j] += Ū[oj, n] * si - Ū[ej, n] * co
 
-
                 # grad d
-                buff_d = - W̄[oj, n] * si + W̄[ej, n] * co
-                grad_d[j] += (Ū[oj, n] * (-a[j]*si + b[j]*co) + Ū[ej, n] * (a[j]*co + b[j]*si) + buff_d) * tn
+                buff_d = -Ū[oj, n] * U[ej, n] + Ū[ej, n] * U[oj, n] - W̄[oj, n] * sin(d[j] * tn) + W̄[ej, n] * cos(d[j] * tn)
+                grad_d[j] += buff_d * tn
 
                 # grad t
-                grad_t[n] += d[j] * (-Ū[oj, n] * U[ej, n] + Ū[ej, n] * U[oj, n] + buff_d)
+                buff_t += d[j] * buff_d
 
                 # grad c
-                if n<N
-                    dt = t[n+1] - tn
-                    buff_c = (P̄[oj, n] * P[oj, n] + P̄[ej, n] * P[ej, n])
-                    buff = c[j] * buff_c
+                grad_c[j] -= ifelse(n<N, (t[n+1] - tn) * (P̄[oj, n] * P[oj, n] + P̄[ej, n] * P[ej, n]), zero(T))
 
-                    grad_c[j] += - dt * buff_c
-
-                    # grad t
-                    grad_t[n] += buff
-                    grad_t[n+1] -= buff
-                end
+                buff += ifelse(n<N, c[j] * (P̄[oj, n] * P[oj, n] + P̄[ej, n] * P[ej, n]), zero(T))
 
             end
+            grad_t[n] += buff
+            grad_t[n+1] -= buff
+            grad_t[n] += buff_t
+
         end
         for j in 1:R
-            Ū[j, 1] = 0
+            Ū[j, 1] = zero(T)
             ā[1] -= V[j, 1] * W̄[j, 1]
         end
 
         grad_y[N] += Ȳ[N]
 
+        tn = t[1]
+        dt = t[2] - tn
+        n = 1
+        buff, buff_t = zero(T), zero(T)
         for j in 1:J
             oj = 2j - 1
             ej = 2j
-            grad_a[j] += ā[1]
-            n = 1
-            tn = t[n]
-            co = cos(d[j] * tn)
-            si = sin(d[j] * tn)
 
-            # grad d
-            buff_d = - W̄[oj, n] * si + W̄[ej, n] * co
-            grad_d[j] += (Ū[oj, n] * (-a[j]*si + b[j]*co) + Ū[ej, n] * (a[j]*co + b[j]*si) + buff_d) * tn
+            grad_a[j] += ā[1]
+
+            buff_d = -Ū[oj, n] * U[ej, n] + Ū[ej, n] * U[oj, n] - W̄[oj, n] * sin(d[j] * tn) + W̄[ej, n] * cos(d[j] * tn)
+
+            buff_t += d[j] *buff_d
+            grad_d[j] += buff_d * tn
 
             # grad c
-            dt = t[n+1] - tn
-            buff_c = (P̄[oj, n] * P[oj, n] + P̄[ej, n] * P[ej, n])
-            buff = c[j] * buff_c
-            grad_c[j] += - dt * buff_c
-
-            # grad t
-            grad_t[n] += buff
-            grad_t[n+1] -= buff
-            grad_t[n] += d[j] * (-Ū[oj, n] * U[ej, n] + Ū[ej, n] * U[oj, n] + buff_d)
-
+            buff1 = (P̄[oj, n] * P[oj, n] + P̄[ej, n] * P[ej, n])
+            buff += c[j] * buff1
+            grad_c[j] -= dt * buff1
         end
+        # grad t
+        grad_t[1] += buff
+        grad_t[2] -= buff
+        grad_t[1] += buff_t
+
 
     end
     # Scale gradients in-place (no allocation)
-    @inbounds for j in 1:J
+    @turbo for j in 1:J
         grad_a[j] *= -0.5
         grad_b[j] *= -0.5
         grad_c[j] *= -0.5
         grad_d[j] *= -0.5
     end
-    @inbounds for n in 1:N
+    @turbo for n in 1:N
         grad_t[n] *= -0.5
         grad_y[n] *= -0.5
         ā[n] *= -0.5
@@ -291,6 +267,7 @@ function reverse_pass(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::Abs
     T = eltype(a)
 
     ws = Workspace(T, J, N)
+    reset_workspace!(ws)
 
     ℒ = forward_full!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2)
 
@@ -346,14 +323,14 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
         # it is faster to access the columns
         D[1] = suma + σ2[1]
         dn = D[1]
-        buff = 1.0 / dn
+        buff = one(T) / dn
         t1 = t[1]
         gp = zeros(T, R)
         z[1] = y[1]    # because P[j,1] = 0
         𝓛 = N*log(2π)+log(dn)
 
         # initialise first row
-        for j in 1:J
+        @turbo for j in 1:J
             co = cos(d[j] * t1)
             si = sin(d[j] * t1)
 
@@ -364,18 +341,18 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             U[2j-1, 1] = a[j] * co + b[j] * si
 
             for k in 1:R
-                S_n[2j, k] = 0
-                S_n[2j-1, k] = 0
+                S_n[2j, k] = zero(T)
+                S_n[2j-1, k] = zero(T)
             end
         end
 
         for n in 2:N
-            s = 0.0
+            s = zero(T)
             tn = t[n]
             dt = tn - t[n-1]
 
             # initialise the U,V and P matrices
-            for j in 1:J
+            @simd for j in 1:J
                 co = cos(d[j] * tn)
                 si = sin(d[j] * tn)
                 ec = exp(-c[j] * dt)
@@ -430,7 +407,7 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             D[n] = dn
             𝓛 += log(dn)
 
-            s = 0.0
+            s = zero(T)
             z_p = z[n-1]
             # update V ( which is W in the paper )
             for j in 1:R
@@ -444,14 +421,14 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             z[n] = y[n] - s
         end
 
-        for j in 1:R
-            gp[j] = 0.
+        @turbo for j in 1:R
+            gp[j] = zero(T)
         end
 
         # backward substitution
         z[N] /= D[N]
         for n in (N-1):-1:1
-            s = 0.0
+            s = zero(T)
             zn = z[n+1]
             for j in 1:R
                 G_ws[j, n] = (gp[j] + U[j, n+1] * zn)

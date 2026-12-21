@@ -24,59 +24,29 @@ function Mooncake.rrule!!(
     y::Mooncake.CoDual{Vector{Float64}},
     σ2::Mooncake.CoDual{Vector{Float64}},
 )
+    ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2 = reverse_pass_cached(
+        Mooncake.primal(a), Mooncake.primal(b), Mooncake.primal(c),
+        Mooncake.primal(d), Mooncake.primal(t), Mooncake.primal(y), Mooncake.primal(σ2)
+    )
 
-    # Extract primals
-    a_p = Mooncake.primal(a)
-    b_p = Mooncake.primal(b)
-    c_p = Mooncake.primal(c)
-    d_p = Mooncake.primal(d)
-    t_p = Mooncake.primal(t)
-    y_p = Mooncake.primal(y)
-    σ2_p = Mooncake.primal(σ2)
+    da, db, dc, dd, dt, dy, dσ2 = (
+        Mooncake.tangent(a), Mooncake.tangent(b), Mooncake.tangent(c),
+        Mooncake.tangent(d), Mooncake.tangent(t), Mooncake.tangent(y), Mooncake.tangent(σ2)
+    )
 
-    # Single call to reverse_pass_cached computes BOTH the log-likelihood AND gradients
-    # Uses cached workspace to avoid allocation overhead
-    ℒ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, grad_σ2 = reverse_pass_cached(a_p, b_p, c_p, d_p, t_p, y_p, σ2_p)
-#reverse_pass
-    y_fdata = Mooncake.fdata(Mooncake.zero_tangent(ℒ))
+    function pb!!(y_rdata::Float64)
+        da .+= y_rdata .* grad_a
+        db .+= y_rdata .* grad_b
+        dc .+= y_rdata .* grad_c
+        dd .+= y_rdata .* grad_d
+        dt .+= y_rdata .* grad_t
+        dy .+= y_rdata .* grad_y
+        dσ2 .+= y_rdata .* grad_σ2
 
-
-    # Pullback - uses pre-allocated buffers
-    function pb!!(y_rdata)
-        # Get the cotangent for the output
-        cr_tangent = Mooncake.to_cr_tangent(Mooncake.tangent(y_fdata, y_rdata))
-        scale = cr_tangent
-
-        # Convert gradients to Mooncake tangents
-        da = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(a), Mooncake.instantiate(Mooncake.lazy_zero_rdata(a_p)), scale .* grad_a
-        )
-        db = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(b), Mooncake.instantiate(Mooncake.lazy_zero_rdata(b_p)), scale .*grad_b
-        )
-        dc = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(c), Mooncake.instantiate(Mooncake.lazy_zero_rdata(c_p)), scale .*grad_c
-        )
-        dd = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(d), Mooncake.instantiate(Mooncake.lazy_zero_rdata(d_p)), scale .*grad_d
-        )
-        dt = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(t), Mooncake.instantiate(Mooncake.lazy_zero_rdata(t_p)), scale.*grad_t
-        )
-        dy = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(y), Mooncake.instantiate(Mooncake.lazy_zero_rdata(y_p)), scale .*grad_y
-        )
-        dσ2 = Mooncake.increment_and_get_rdata!(
-            Mooncake.tangent(σ2), Mooncake.instantiate(Mooncake.lazy_zero_rdata(σ2_p)), scale.*grad_σ2
-        )
-
-        return (
-            Mooncake.NoRData(),  # for the function
-            da, db, dc, dd, dt, dy, dσ2
-        )
+        return ntuple(_ -> Mooncake.NoRData(), Val(8))
     end
 
-    return Mooncake.CoDual(ℒ, y_fdata), pb!!
+    return Mooncake.CoDual(ℒ, Mooncake.NoFData()), pb!!
 end
 
 """
