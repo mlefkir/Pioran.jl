@@ -31,7 +31,7 @@ See [Foreman-Mackey et al. (2017)](https://ui.adsabs.harvard.edu/abs/2017AJ....1
         τ1 = τ[1]
 
         # initialise first row
-        for j in 1:J
+        @turbo for j in 1:J
             co = cos(d[j] * τ1)
             si = sin(d[j] * τ1)
 
@@ -49,7 +49,7 @@ See [Foreman-Mackey et al. (2017)](https://ui.adsabs.harvard.edu/abs/2017AJ....1
             dτ = τn - τ[n-1]
 
             # initialise the U,V and ϕ matrices
-            for j in 1:J
+            @simd for j in 1:J
                 co = cos(d[j] * τn)
                 si = sin(d[j] * τn)
                 ec = exp(-c[j] * dτ)
@@ -93,9 +93,8 @@ See [Foreman-Mackey et al. (2017)](https://ui.adsabs.harvard.edu/abs/2017AJ....1
             dn = suma + σ2[n] - s
             D[n] = dn
             # update V ( which is W in the paper )
-            for j in 1:R
+            @turbo for j in 1:R
                 V[j, n] /= dn
-
             end
         end
     end
@@ -123,7 +122,6 @@ See [Foreman-Mackey et al. (2017)](https://ui.adsabs.harvard.edu/abs/2017AJ....1
     R = size(U, 1)
     f = Vector{T}(undef, R)
     fp = zeros(T, R)
-    g = Vector{T}(undef, R)
     gp = zeros(T, R)
 
     @inbounds begin
@@ -152,10 +150,10 @@ See [Foreman-Mackey et al. (2017)](https://ui.adsabs.harvard.edu/abs/2017AJ....1
             s = 0.0
             zn = z[n+1]
             for j in 1:R
-                g[j] = (fp[j] + U[j, n+1] * zn) * ϕ[j, n]
-                s += W[j, n] * g[j]
+                f[j] = (fp[j] + U[j, n+1] * zn) * ϕ[j, n]
+                s += W[j, n] * f[j]
             end
-            fp = g
+            fp = f
             z[n] = z[n] / D[n] - s
         end
     end

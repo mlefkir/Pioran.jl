@@ -273,15 +273,15 @@ function reverse_pass(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::Abs
     ws = Workspace(T, J, N)
     reset_workspace!(ws)
 
-    ℒ = forward_full!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2)
+    ℒ = forward_full!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2,ws.co_,ws.si_)
 
     # Copy y to pre-allocated buffer (avoids allocation in reverse_full!)
     ws.y_copy .= y
 
     reverse_full!(
         ws.U, ws.V, ws.P, ws.y_copy, ws.D, ws.z, ws.F_ws, ws.G_ws, ws.Ū, ws.P̄, ws.W̄, ws.S_n_ws, t, a, b, c, d,
-        ws.S̄, ws.Ḡ, ws.grad_a, ws.grad_b, ws.grad_c, ws.grad_d, ws.grad_t, ws.grad_y, ws.ā
-    )
+        ws.S̄, ws.Ḡ, ws.grad_a, ws.grad_b, ws.grad_c, ws.grad_d, ws.grad_t, ws.grad_y, ws.ā,
+    ws.co_,ws.si_)
 
     return ℒ, ws.grad_a, ws.grad_b, ws.grad_c, ws.grad_d, ws.grad_t, ws.grad_y, ws.ā
 end
@@ -339,7 +339,6 @@ function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
             si = sin(d[j] * t1)
             co_[j, 1] = co
             si_[j, 1] = si
-
 
             V[2j, 1] = si * buff
             V[2j-1, 1] = co * buff
