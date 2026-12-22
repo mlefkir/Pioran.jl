@@ -82,9 +82,9 @@ function run_correctness_test(J, N, seed, data)
 
     if N<600
 
-        fd_grad_t = grad(fdm, loss_t, t)[1]
-        fd_grad_y = grad(fdm, loss_y, y)[1]
-        fd_grad_σ = grad(fdm, loss_σ, σ2)[1]
+        fd_grad_t = FiniteDifferences.grad(fdm, loss_t, t)[1]
+        fd_grad_y = FiniteDifferences.grad(fdm, loss_y, y)[1]
+        fd_grad_σ = FiniteDifferences.grad(fdm, loss_σ, σ2)[1]
 
         err_t = norm(grad_t - fd_grad_t) / norm(fd_grad_t)
         err_y = norm(grad_y - fd_grad_y) / norm(fd_grad_y)

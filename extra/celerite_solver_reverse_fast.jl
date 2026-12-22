@@ -1,3 +1,284 @@
+"""
+This code is slower than the regular foward pass in Pioran.logl for J_complex=10, J_real=10, N=1024
+"""
+
+struct Workspace_fast{T}
+    U::Matrix{T}
+    V::Matrix{T}
+    P::Matrix{T}
+    D::Vector{T}
+    f::Vector{T}
+    gp::Vector{T}
+    G_ws::Matrix{T}
+    F_ws::Matrix{T}
+    S_n::Matrix{T}
+    S_n_ws::Array{T,3}
+    z::Vector{T}
+    Ū::Matrix{T}
+    W̄::Matrix{T}
+    P̄::Matrix{T}
+    S̄::Matrix{T}
+    Ḡ::Vector{T}
+    grad_a::Vector{T}
+    grad_b::Vector{T}
+    grad_c::Vector{T}
+    grad_d::Vector{T}
+    grad_t::Vector{T}
+    grad_y::Vector{T}
+    ā::Vector{T}
+    y_copy::Vector{T}  # copy of y for reverse pass
+    co_::Matrix{T}
+    si_::Matrix{T}
+
+end
+
+@inline function Workspace_fast(T::Type, J_complex::Int, J_real::Int, N::Int)
+    R::Int64 = 2 * J_complex + J_real
+    J = J_real+J_complex
+    return Workspace_fast{T}(
+        Matrix{T}(undef, R, N),      # U
+        Matrix{T}(undef, R, N),      # V
+        Matrix{T}(undef, R, N-1),    # P
+        Vector{T}(undef, N),         # D
+        Vector{T}(undef, R),         # f
+        Vector{T}(undef, R),         # g
+        Matrix{T}(undef, R, N),      # G_ws
+        Matrix{T}(undef, R, N),      # F_ws
+        Matrix{T}(undef, R, R),      # S_n
+        Array{T}(undef, R, R, N-1),  # S_n_ws
+        Vector{T}(undef, N),         # z
+        Matrix{T}(undef, R, N),      # Ū
+        Matrix{T}(undef, R, N),      # W̄
+        Matrix{T}(undef, R, N-1),    # P̄
+        Matrix{T}(undef, R, R),      # S̄
+        Vector{T}(undef, R),         # Ḡ
+        Vector{T}(undef, J),         # grad_a
+        Vector{T}(undef, J),         # grad_b
+        Vector{T}(undef, J),         # grad_c
+        Vector{T}(undef, J),         # grad_d
+        Vector{T}(undef, N),         # grad_t
+        Vector{T}(undef, N),         # grad_y
+        Vector{T}(undef, N),         # ā
+        Vector{T}(undef, N),         # y_copy
+        Matrix{T}(undef, J, N),      # co_
+        Matrix{T}(undef, J, N),      # si_
+    )
+end
+
+# ============================================================
+# Workspace Cache for avoiding allocations
+# ============================================================
+const WORKSPACE_FAST_CACHE = Dict{Tuple{Type,Int,Int,Int},Workspace_fast}()
+
+"""
+    get_workspace_fast(T::Type, J_complex::Int, J_real::Int, N::Int) -> Workspace{T}
+
+Retrieve or create a cached workspace for the given dimensions.
+This avoids allocating large arrays on every gradient call.
+"""
+function get_workspace_fast(T::Type, J_complex::Int, J_real::Int, N::Int)
+    key = (T, J_complex, J_real, N)
+    get!(WORKSPACE_FAST_CACHE, key) do
+        Workspace_fast(T, J_complex, J_real, N)
+    end
+end
+function clear_workspace_fast_cache()
+    empty!(WORKSPACE_FAST_CACHE)
+end
+
+"""
+    reset_workspace_fast!(ws::Workspace_fast)
+
+Reset mutable workspace arrays to zero for reuse.
+"""
+function reset_workspace_fast!(ws::Workspace_fast{T}) where T
+    fill!(ws.Ḡ, zero(T)) # only rest one array
+end
+
+
+function forward_full_fast!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, D::AbstractVector{T}, S_n::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, z::AbstractVector{T}, f::AbstractVector{T}, gp::AbstractVector{T}, G_ws::AbstractMatrix{T}, F_ws::AbstractMatrix{T}, a, b, c, d, t::AbstractVector{T}, y::AbstractVector{T}, σ2::AbstractVector{T}, co_::AbstractMatrix{T}, si_::AbstractMatrix{T}, J_complex::Int, J_real::Int) where T
+
+    R = 2*J_complex+J_real
+
+    # T = eltype(a)
+    # sum of a coefficients
+    suma = sum(a)
+    # number of data points
+    N::Int64 = length(t)
+
+    fill!(S_n, zero(T))
+
+    @inbounds begin
+        # initialise matrices and vectors
+        # it is faster to access the columns
+        D[1] = suma + σ2[1]
+        dn = D[1]
+        buff = one(T) / dn
+        t1 = t[1]
+        fill!(gp, zero(T))
+
+        z[1] = y[1]    # because P[j,1] = 0
+        𝓛 = N*log(2π)+log(dn)
+
+        # initialise first row
+        for j in 1:(J_complex+J_real)
+            co = cos(d[j] * t1)
+            si = sin(d[j] * t1)
+
+            if j<=J_complex
+                V[2j, 1] = si * buff
+                V[2j-1, 1] = co * buff
+
+                U[2j, 1] = a[j] * si - b[j] * co
+                U[2j-1, 1] = a[j] * co + b[j] * si
+            else
+                V[j+J_complex, 1] = buff
+                U[j+J_complex, 1] = a[j]
+
+            end
+        end
+
+        # # loop over the real terms
+        # for j in (2J_complex+1):R
+        #     V[j, 1] = buff
+        #     U[j, 1] = a[j-J_complex]
+        # end
+
+
+        for n in 2:N
+            s = 0.0
+            tn = t[n]
+            dt = tn - t[n-1]
+
+            # initialise the U,V and P matrices
+            for j in 1:(J_complex+J_real)
+                co = cos(d[j] * tn)
+                si = sin(d[j] * tn)
+                ec = exp(-c[j] * dt)
+
+                if j<=J_complex
+
+                    P[2j, n-1] = ec
+                    P[2j-1, n-1] = ec
+
+                    U[2j, n] = a[j] * si - b[j] * co
+                    U[2j-1, n] = a[j] * co + b[j] * si
+
+                    V[2j, n] = si
+                    V[2j-1, n] = co
+                else
+                    V[j+J_complex, n] = one(T)
+                    P[j+J_complex, n-1] = ec
+                    U[j+J_complex, n] = a[j]
+
+                end
+
+            end
+
+
+            # # initialise the U,V and P matrices
+            # for j in 1:J_complex
+            #     co = cos(d[j] * tn)
+            #     si = sin(d[j] * tn)
+            #     ec = exp(-c[j] * dt)
+
+            #     P[2j, n-1] = ec
+            #     P[2j-1, n-1] = ec
+
+            #     U[2j, n] = a[j] * si - b[j] * co
+            #     U[2j-1, n] = a[j] * co + b[j] * si
+
+            #     V[2j, n] = si
+            #     V[2j-1, n] = co
+
+            # end
+            # # fill the real terms only
+            # for j in (2J_complex+1):R
+            #     ec = exp(-c[j-J_complex] * dt)
+            #     V[j, n] = one(T)
+            #     P[j, n-1] = ec
+            #     U[j, n] = a[j-J_complex]
+            # end
+
+            # use the property that S_n is symmetric to fill only the lower triangle
+            # compute the triple product U*S*U and the sum for D at the same time
+            # no Float64 order is needed for the computation
+            for j in 1:R
+                uj = U[j, n]
+                Pnj = P[j, n-1]
+                vn = V[j, n-1]
+                dn = D[n-1] * vn
+                vnj = V[j, n]
+
+                for k in 1:(j-1)
+                    uk = U[k, n]
+                    S_n_ws[k, j, n-1] = (S_n[k, j] + dn * V[k, n-1])
+                    r = Pnj * P[k, n-1] * S_n_ws[k, j, n-1]
+                    S_n[k, j] = r
+
+                    v = uj * r
+                    V[k, n] -= v
+                    vnj -= uk * r
+                    s += 2 * v * uk # 2 times because of symmetry
+                end
+                S_n[j, j] = Pnj^2 * (S_n[j, j] + dn * vn)
+                r = S_n[j, j] * uj
+
+                s += r * uj
+                V[j, n] = vnj - r
+            end
+            # compute the diagonal element
+            dn = suma + σ2[n] - s
+            D[n] = dn
+            𝓛 += log(dn)
+
+            s = zero(T)
+            z_p = z[n-1]
+            # update V ( which is W in the paper )
+            for j in 1:R
+                V[j, n] /= dn
+                F_ws[j, n] = (gp[j] + V[j, n-1] * z_p)
+                f[j] = F_ws[j, n] * P[j, n-1]
+                s += U[j, n] * f[j]
+            end
+            gp = f
+            # logdetD += log(abs(D[n]))
+            z[n] = y[n] - s
+        end
+
+        fill!(gp, zero(T))
+
+        # backward substitution
+        z[N] /= D[N]
+        for n in (N-1):-1:1
+            s = zero(T)
+            zn = z[n+1]
+            for j in 1:R
+                G_ws[j, n] = (gp[j] + U[j, n+1] * zn)
+                f[j] = G_ws[j, n] * P[j, n]
+                s += V[j, n] * f[j]
+            end
+            gp = f
+            z[n] = z[n] / D[n] - s
+            𝓛 += y[n]*z[n]
+        end
+        𝓛 += y[N]*z[N]
+    end
+    return -𝓛/2
+end
+
+
+function reverse_pass_fast_cached(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::AbstractVector, J_complex, J_real)
+    N = length(y)
+    T = eltype(a)
+
+    #
+    # clear_workspace_fast_cache()
+    ws = Workspace_fast(Float64, J_complex, J_real, N)
+    reset_workspace_fast!(ws)
+    return forward_full_fast!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.gp, ws.G_ws, ws.F_ws, a, b, c, d, t, y, yerr .^ 2, ws.co_, ws.si_, J, J)
+end
+
 struct Workspace{T}
     U::Matrix{T}
     V::Matrix{T}
