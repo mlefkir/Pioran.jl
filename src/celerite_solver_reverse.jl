@@ -218,7 +218,9 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
                 end
             end
             grad_t[n] += buff+buff_t
-            grad_t[n+1] -= buff
+            if n!=N
+                grad_t[n+1] -= buff
+            end
 
         end
         for j in 1:R
