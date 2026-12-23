@@ -1,4 +1,8 @@
+@doc raw"""
+    Workspace{T}
 
+Matrices, vectors and arrays of type T used in the computation of the gradient of the celerite likelihood.
+"""
 struct Workspace{T}
     U::Matrix{T}
     V::Matrix{T}
@@ -29,6 +33,19 @@ struct Workspace{T}
 
 end
 
+@doc raw"""
+    Workspace(T::Type, J::Int, N::Int)
+
+Function constructor for the Workspace type
+
+# Arguments
+- `T::Type`: type of the elements in the Workspace
+- `J::Int`: number of celerite terms
+- `N::Int`: number of points in the time series
+
+# Return
+- `Workspace{T}`
+"""
 @inline function Workspace(T::Type, J::Int, N::Int)
     R = 2J
     return Workspace{T}(
@@ -91,6 +108,13 @@ function reset_workspace!(ws::Workspace{T}) where T
     fill!(ws.Ḡ, zero(T)) # only rest one array
 end
 
+"""
+    reverse_full!(U, V, P, Ȳ, D, z, F, G, Ū, P̄, W̄, S_n_ws, t, a, b, c, d, S̄, Ḡ, grad_a, grad_b, grad_c, grad_d, grad_t, grad_y, ā, co_, si_)
+
+Compute the reverse pass of the celerite algorithm as described in 2018RNAAS...2...31F.
+
+It fills the values of the gradient
+"""
 function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, Ȳ::AbstractVector{T}, D::AbstractVector{T}, z::AbstractVector{T}, F::AbstractMatrix{T}, G::AbstractMatrix{T}, Ū::AbstractMatrix{T}, P̄::AbstractMatrix{T}, W̄::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, t::AbstractVector{T}, a, b, c, d, S̄::AbstractMatrix{T}, Ḡ::AbstractVector{T}, grad_a::AbstractVector{T}, grad_b::AbstractVector{T}, grad_c::AbstractVector{T}, grad_d::AbstractVector{T}, grad_t::AbstractVector{T}, grad_y::AbstractVector{T}, ā::AbstractVector{T}, co_::AbstractMatrix{T}, si_::AbstractMatrix{T}) where T
     # init matrix - use pre-allocated buffers
     R, N = size(U)
@@ -270,6 +294,31 @@ function reverse_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMa
     return nothing
 end
 
+"""
+    reverse_pass(a, b, c, d, t, y, σ2)
+
+Compute the reverse pass of the celerite algorithm as described in [Foreman-Mackey et al. (2018)](https://scixplorer.org/abs/2018RNAAS...2...31F). It creates a Workspace type and fill it with `forward_full!` then apply the reverse pass with `reverse_full!`
+
+# Arguments
+- `a::Vector`
+- `b::Vector`
+- `c::Vector`
+- `d::Vector`
+- `τ::Vector`: the time points
+- `y::Vector`: the data
+- `σ2::Vector`: the measurement variances
+
+# Return
+- `ℒ::Float64`: likelihood value
+- `grad_a::Vector`: gradient of the likelihood with respect to a
+- `grad_b::Vector`: gradient of the likelihood with respect to b
+- `grad_c::Vector`: gradient of the likelihood with respect to c
+- `grad_d::Vector`: gradient of the likelihood with respect to d
+- `grad_t::Vector`: gradient of the likelihood with respect to t
+- `grad_y::Vector`: gradient of the likelihood with respect to y
+- `grad_σ2::Vector`: gradient of the likelihood with respect to σ2
+
+"""
 function reverse_pass(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::AbstractVector)
     N = length(y)
     J = length(a)
@@ -291,9 +340,31 @@ function reverse_pass(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::Abs
     return ℒ, ws.grad_a, ws.grad_b, ws.grad_c, ws.grad_d, ws.grad_t, ws.grad_y, ws.ā
 end
 
-# ============================================================
-# Cached version for Mooncake/Enzyme - avoids workspace allocation
-# ============================================================
+"""
+    reverse_pass_cached(a, b, c, d, t, y, σ2)
+
+Compute the reverse pass of the celerite algorithm as described in [Foreman-Mackey et al. (2018)](https://scixplorer.org/abs/2018RNAAS...2...31F). It creates a Workspace type and reuse it as needed as it saved in cache. Fill it with `forward_full!` then apply the reverse pass with `reverse_full!`
+
+# Arguments
+- `a::Vector`
+- `b::Vector`
+- `c::Vector`
+- `d::Vector`
+- `τ::Vector`: the time points
+- `y::Vector`: the data
+- `σ2::Vector`: the measurement variances
+
+# Return
+- `ℒ::Float64`: likelihood value
+- `grad_a::Vector`: gradient of the likelihood with respect to a
+- `grad_b::Vector`: gradient of the likelihood with respect to b
+- `grad_c::Vector`: gradient of the likelihood with respect to c
+- `grad_d::Vector`: gradient of the likelihood with respect to d
+- `grad_t::Vector`: gradient of the likelihood with respect to t
+- `grad_y::Vector`: gradient of the likelihood with respect to y
+- `grad_σ2::Vector`: gradient of the likelihood with respect to σ2
+
+"""
 function reverse_pass_cached(a, b, c, d, t::AbstractVector, y::AbstractVector, σ2::AbstractVector)
     N = length(y)
     J = length(a)
@@ -315,6 +386,11 @@ function reverse_pass_cached(a, b, c, d, t::AbstractVector, y::AbstractVector, �
     return ℒ, ws.grad_a, ws.grad_b, ws.grad_c, ws.grad_d, ws.grad_t, ws.grad_y, ws.ā
 end
 
+"""
+    forward_full!(U, V, P, D, S_n, S_n_ws, z, f, g, G_ws, F_ws, a, b, c, d, t, y, σ2, co_, si_)
+
+Compute the forward pass of the celerite algorithm as described in [Foreman-Mackey et al. (2017)](https://ui.adsabs.harvard.edu/abs/2017AJ....154..220F) and returns the likelihood value.
+"""
 function forward_full!(U::AbstractMatrix{T}, V::AbstractMatrix{T}, P::AbstractMatrix{T}, D::AbstractVector{T}, S_n::AbstractMatrix{T}, S_n_ws::AbstractArray{T,3}, z::AbstractVector{T}, f::AbstractVector{T}, g::AbstractVector{T}, G_ws::AbstractMatrix{T}, F_ws::AbstractMatrix{T}, a, b, c, d, t::AbstractVector{T}, y::AbstractVector{T}, σ2::AbstractVector{T}, co_::AbstractMatrix{T}, si_::AbstractMatrix{T}) where T
     suma = sum(a)
 

@@ -188,7 +188,7 @@ function approximated_psd(f, psd_model::PowerSpectralDensity, f0::T, fM::T; n_co
 end
 
 """
-    approx(psd_model, f_min, f_max, n_components=20, norm=1.0,S_low::Real=20., S_high::Real=20. ; is_integrated_power::Bool = true, basis_function="SHO")
+    approx(psd_model, f_min, f_max, n_components=20, norm=1.0; S_low::Real=20., S_high::Real=20., is_integrated_power::Bool = true, basis_function="SHO")
 
 Approximate the PSD with a sum of basis functions to form a covariance function. The PSD model is approximated between `f0=f_min/S_low` and `fM=f_min*S_high`. By default it is normalised by its integral from `f_min` to `f_max` but it can also be normalised by its integral from 0 to infinity using the `variance` argument.
 
@@ -214,7 +214,7 @@ using Pioran
 ```
 
 """
-function approx(psd_model::PowerSpectralDensity, f_min::T, f_max::T, n_components::Int64 = 20, norm::Tnorm = 1.0, S_low::T = 20.0, S_high::T = 20.0; is_integrated_power::Bool = true, basis_function::String = "SHO") where {T<:Real,Tnorm<:Real}
+function approx(psd_model::PowerSpectralDensity, f_min::T, f_max::T, n_components::Int64 = 20, norm::Tnorm = 1.0; S_low::Ts = 20.0, S_high::Ts = 20.0, is_integrated_power::Bool = true, basis_function::String = "SHO") where {Ts<:Real,T<:Real,Tnorm<:Real}
 
     f0 = f_min / S_low
     fM = f_max * S_high

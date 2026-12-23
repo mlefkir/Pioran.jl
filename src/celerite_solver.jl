@@ -173,30 +173,18 @@ Compute the log-likelihood of a semi-separable covariance function using the cel
 - `solver::Symbol`: solver to use for the likelihood computation either `:celerite` for the classic celerite solver or `:celerite_matrix` for the solver using matrices algebra.
 
 """
-@inline function log_likelihood(cov::SumOfCelerite, τ, y, σ2; solver=:celerite)
-    if solver == :celerite
-        return logl(cov.a, cov.b, cov.c, cov.d, τ, y, σ2)
-    else
-        error("solver $solver not recognised, use :celerite")
-    end
+@inline function log_likelihood(cov::SumOfCelerite, τ::AbstractVector, y::AbstractVector, σ2::AbstractVector)
+    return logl(cov.a, cov.b, cov.c, cov.d, τ, y, σ2)
 end
 
-@inline function log_likelihood(cov::CARMA, τ, y, σ2; solver=:celerite)
+@inline function log_likelihood(cov::CARMA, τ::AbstractVector, y::AbstractVector, σ2::AbstractVector)
     a, b, c, d = celerite_coefs(cov)
-    if solver == :celerite
-        return real(logl(a, b, c, d, τ, y, σ2))
-    else
-        error("solver $solver not recognised, use :celerite")
-    end
-end
-@inline function log_likelihood(cov::SemiSeparable, τ, y, σ2; solver=:celerite)
-    a, b, c, d = celerite_coefs(cov)
+    return real(logl(a, b, c, d, τ, y, σ2))
 
-    if solver == :celerite
-        return real(logl(a, b, c, d, τ, y, σ2))
-    else
-        error("solver $solver not recognised, use :celerite")
-    end
+end
+@inline function log_likelihood(cov::SemiSeparable, τ::AbstractVector, y::AbstractVector, σ2::AbstractVector)
+    a, b, c, d = celerite_coefs(cov)
+    return real(logl(a, b, c, d, τ, y, σ2))
 end
 
 """

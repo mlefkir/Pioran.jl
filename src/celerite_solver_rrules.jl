@@ -14,6 +14,9 @@ Mooncake.@is_primitive Mooncake.DefaultCtx Mooncake.ReverseMode Tuple{
 # (avoids duplicate forward pass AND workspace allocation)
 # Accept Vector{Float64} primal type (matches @is_primitive declaration)
 # -----------------------------------------------------------------------------
+"""
+    Define the rrule! for the function logl
+"""
 function Mooncake.rrule!!(
     ::Mooncake.CoDual{typeof(Pioran.logl)},
     a::Mooncake.CoDual{Vector{Float64}},
