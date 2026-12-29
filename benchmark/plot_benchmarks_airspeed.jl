@@ -6,7 +6,7 @@ rev = ARGS[1]
 
 fid = h5open("plots/bench_celerite_$(rev).h5", "r")
 
-for data_label in ["celerite_likelihood", "SHO", "DRWCelerite"]
+for data_label in ["celerite_likelihood", "SHO", "DRWCelerite","reverse_pass"]
 
     data = read(fid[data_label])
     n_samples = read(fid[data_label * "_N"])

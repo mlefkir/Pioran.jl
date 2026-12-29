@@ -162,5 +162,5 @@ Compute the log-likelihood of the data Y given the GP f.
 function Distributions.logpdf(f::FiniteScalableGP, Y::AbstractVecOrMat{<:Real})
     σ2 = diag(f.Σy)
     y = Y .- mean_vector(f.f.f.mean, f.x)
-    return log_likelihood(f.f.kernel, f.x, y, σ2; solver = f.f.solver)
+    return log_likelihood(f.f.kernel, f.x, y, σ2)
 end

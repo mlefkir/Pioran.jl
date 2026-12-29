@@ -7,8 +7,8 @@ In this section, we will work with the following time series `y` with measuremen
 ```@example diagnostics
 using DelimitedFiles
 using Plots
+using FlexiChains: FlexiChain, Parameter, Extra
 using CairoMakie
-using MCMCChains
 using PairPlots
 using Pioran
 using Random
@@ -22,9 +22,9 @@ Let's take posterior samples from a run of the inference with `ultranest` and pl
 
 ```@example diagnostics
 data = readdlm("data/inference/chains/equal_weighted_post.txt", comments=true)
-samples = convert(Array{Float64},reshape(Array(data[2:end,:]),(size(data[2:end,:])...,1)))
-c = Chains(samples,data[1,:])
-pairplot(c)
+samples = convert(Array{Float64},reshape(Array(data[2:end,:]),(size(data[2:end,:],1),1,7)));
+names = tuple(Parameter.(Symbol.(data[1,:]))...)
+c = FlexiChain{Symbol}(samples, names);
 ```
 
 We can now use the function [`run_posterior_predict_checks`](@ref) to perform the diagnostics. This function calls several other functions to plot the graphical diagnostics.

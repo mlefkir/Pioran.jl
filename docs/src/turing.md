@@ -72,10 +72,16 @@ end
 ```
 ## Sampling
 
-Once the model is defined, we can choose a sampler. Here we use the No-U-Turn Sampler (NUTS) which is a variant of Hamiltonian Monte Carlo (HMC). In `Turing.jl` we can define the sampler with $0.8$  as target acceptance probability as follows:
+Once the model is defined, we can choose a sampler. Here we use the No-U-Turn Sampler (NUTS) which is a variant of Hamiltonian Monte Carlo (HMC).
+
+!!! note
+
+    HMC requires to compute the gradient of the likelihood function with respect to the parameters of the model. In practice, this is done using Automatic Differentiation (AD) using either forward-mode or reverse-mode (also known as backpropagation). The algorithm for the reverse-mode has been implemented in the function reverse_full! following [2018RNAAS...2...31F](@citet). This implementation is integrated with a [Mooncake.jl](https://chalk-lab.github.io/Mooncake.jl/stable/) rule and is faster than an AD code. To make use of this, one needs to import `Mooncake` and use `adtype=AutoMooncake()`. For more details see the `Turing.jl` documentation on AD (https://turinglang.org/docs/usage/automatic-differentiation/).
+
+In `Turing.jl` we can define the sampler with $0.8$  as target acceptance probability as follows:
 
 ```julia
-sampler = NUTS(0.8)
+sampler = NUTS(0.8; adtype=AutoMooncake())
 ```
 or we can use the `AdvancedHMC.jl` package to define the sampler as follows:
 ```julia
@@ -107,7 +113,7 @@ num_chains = nworkers();
 
 @everywhere begin
     using Turing
-    using MCMCChains
+    using FlexiChains
     using AdvancedHMC
     using Pioran
     using DelimitedFiles
@@ -255,17 +261,17 @@ end
 ```
 The results of the sampling can be found in the `inference` directory. The chains are saved in the `h5` format and can be loaded as shown below:
 ```@example turing_model
-using MCMCChains
-using MCMCChainsStorage
-using HDF5
+# using MCMCChains
+# using MCMCChainsStorage
+# using HDF5
 
-total_chain = h5open("data/subset_simu_single.h5", "r") do f
-  read(f, Chains)
-end
-total_chain
+# total_chain = h5open("data/subset_simu_single.h5", "r") do f
+#   read(f, Chains)
+# end
+# total_chain
 ```
 We can then use the `StatsPlots` package to visualize the chains. The first 50 points are discarded.
 ```@example turing_model
-using StatsPlots
-plot(total_chain[50:end,:,:])
+# using StatsPlots
+# plot(total_chain[50:end,:,:])
 ```

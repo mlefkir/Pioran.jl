@@ -69,11 +69,11 @@ Pages = ["celerite_solver.jl"]
 Order   = [:type, :function]
 ```
 
-### Direct solver
+### Gradient of the celerite solver
 
 ```@autodocs
 Modules = [Pioran]
-Pages = ["direct_solver.jl"]
+Pages = ["celerite_solver_reverse.jl","celerite_solver_rrules.jl"]
 Order   = [:type, :function]
 ```
 ## Plotting

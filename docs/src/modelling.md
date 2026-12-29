@@ -150,7 +150,7 @@ The covariance function using the approximation of the power spectral density is
 𝓟 = SingleBendingPowerLaw(.4, 1e-1, 3.)
 
 normalisation = 2.2
-𝓡 = approx(𝓟, f_min, f_max, 20, normalisation, S_low, S_high, basis_function="SHO",is_integrated_power=true)
+𝓡 = approx(𝓟, f_min, f_max, 20, normalisation, S_low=S_low, S_high=S_high, basis_function="SHO",is_integrated_power=true)
 ```
 
  info "Normalisation of the power spectrum"

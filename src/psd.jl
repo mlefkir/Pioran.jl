@@ -49,7 +49,7 @@ end
 
 Get the PSD normalised at the lowest frequency
 """
-function get_normalised_psd(psd_model::PowerSpectralDensity, spectral_points::AbstractVector{<:Real})
+function get_normalised_psd(psd_model::PowerSpectralDensity, spectral_points::AbstractVector{<:T}) where T
     psd_zero = psd_model(spectral_points[1])
     psd_normalised = psd_model(spectral_points) / psd_zero
     return psd_normalised, psd_zero
@@ -70,29 +70,29 @@ Prepare the approximation of a PSD
 - `spectral_points::Vector{Real}`: the spectral points
 - `spectral_matrix::Matrix{Real}`: the spectral matrix
 """
-function build_approx(J::Int64, f0::Real, fM::Real; basis_function::String = "SHO")
-    spectral_points = zeros(J)
-    spectral_matrix = zeros(J, J)
+function build_approx(J::Int64, f0::T, fM::T; basis_function::String = "SHO") where {T}
+    spectral_points = Vector{T}(undef,J)
+    spectral_matrix = Matrix{T}(undef,J, J)
     return init_psd_decomp!(spectral_points, spectral_matrix, J, f0, fM, basis_function = basis_function)
 end
 
-function init_psd_decomp!(spectral_points::AbstractVector{<:Real}, spectral_matrix::AbstractMatrix{<:Real}, J::Int64, f0::Real, fM::Real; basis_function::String = "SHO")
+function init_psd_decomp!(spectral_points::AbstractVector{<:T}, spectral_matrix::AbstractMatrix{<:T}, J::Int64, f0::T, fM::T; basis_function::String = "SHO") where T
     # create the spectral_points
-    for j in 0:(J - 1)
+    @inbounds for j in 0:(J - 1)
         spectral_points[j + 1] = f0 * (fM / f0)^(j / (J - 1))
     end
 
     # fill the spectral matrix
     if basis_function == "SHO"
-        for j in 1:J
-            for k in 1:J
-                spectral_matrix[j, k] = 1 / (1 + (spectral_points[j] / spectral_points[k])^4)
+        @inbounds for j in 1:J
+            @inbounds for k in 1:J
+                spectral_matrix[k, j] = 1 / (1 + (spectral_points[k] / spectral_points[j])^4)
             end
         end
     elseif basis_function == "DRWCelerite"
-        for j in 1:J
-            for k in 1:J
-                spectral_matrix[j, k] = 1 / (1 + (spectral_points[j] / spectral_points[k])^6)
+        @inbounds for j in 1:J
+            @inbounds for k in 1:J
+                spectral_matrix[k, j] = 1 / (1 + (spectral_points[k] / spectral_points[j])^6)
             end
         end
     else
@@ -106,7 +106,7 @@ end
 
 Get amplitudes of the basis functions by solving the linear system of the approximation
 """
-function psd_decomp(psd_normalised::AbstractVector{<:Real}, spectral_matrix::AbstractMatrix{<:Real})
+function psd_decomp(psd_normalised::AbstractVector{<:T}, spectral_matrix::AbstractMatrix{<:T}) where T
     amplitudes = spectral_matrix \ psd_normalised
     return amplitudes
 end
@@ -126,7 +126,8 @@ Get the coefficients of the approximated PSD
 # Return
 - `amplitudes::Vector{Real}`: the amplitudes of the basis functions
 """
-function get_approx_coefficients(psd_model::PowerSpectralDensity, f0::Real, fM::Real; n_components::Int64 = 20, basis_function::String = "SHO")
+function get_approx_coefficients(psd_model::PowerSpectralDensity, f0::T, fM::T; n_components::Int64 = 20, basis_function::String = "SHO") where T
+    # spectral_points, spectral_matrix = get_spectral_cache(n_components, f0, fM, basis_function)
     spectral_points, spectral_matrix = build_approx(n_components, f0, fM, basis_function = basis_function)
 
     psd_normalised = get_normalised_psd(psd_model, spectral_points)[1]
@@ -149,8 +150,10 @@ Return the approximated PSD. This is essentially to check that the model and the
 - `basis_function::String="SHO"`: the basis function to use, either "SHO" or "DRWCelerite"
 - `individual::Bool=false`: return the individual components
 """
-function approximated_psd(f, psd_model::PowerSpectralDensity, f0::Real, fM::Real; n_components::Int64 = 20, norm::Real = 1.0, basis_function::String = "SHO", individual = false)
-    spectral_points, spectral_matrix = build_approx(n_components, f0, fM, basis_function = basis_function)
+function approximated_psd(f, psd_model::PowerSpectralDensity, f0::T, fM::T; n_components::Int64 = 20, norm::T = 1.0, basis_function::String = "SHO", individual = false) where T
+    # spectral_points, spectral_matrix = get_spectral_cache(n_components, f0, fM, basis_function)
+        spectral_points, spectral_matrix = build_approx(n_components, f0, fM, basis_function = basis_function)
+
     psd_normalised = get_normalised_psd(psd_model, spectral_points)[1]
     amplitudes = psd_decomp(psd_normalised, spectral_matrix)
 
@@ -185,7 +188,7 @@ function approximated_psd(f, psd_model::PowerSpectralDensity, f0::Real, fM::Real
 end
 
 """
-    approx(psd_model, f_min, f_max, n_components=20, norm=1.0,S_low::Real=20., S_high::Real=20. ; is_integrated_power::Bool = true, basis_function="SHO")
+    approx(psd_model, f_min, f_max, n_components=20, norm=1.0; S_low::Real=20., S_high::Real=20., is_integrated_power::Bool = true, basis_function="SHO")
 
 Approximate the PSD with a sum of basis functions to form a covariance function. The PSD model is approximated between `f0=f_min/S_low` and `fM=f_min*S_high`. By default it is normalised by its integral from `f_min` to `f_max` but it can also be normalised by its integral from 0 to infinity using the `variance` argument.
 
@@ -211,7 +214,7 @@ using Pioran
 ```
 
 """
-function approx(psd_model::PowerSpectralDensity, f_min::Real, f_max::Real, n_components::Int64 = 20, norm::Real = 1.0, S_low::Real = 20.0, S_high::Real = 20.0; is_integrated_power::Bool = true, basis_function::String = "SHO")
+function approx(psd_model::PowerSpectralDensity, f_min::T, f_max::T, n_components::Int64 = 20, norm::Tnorm = 1.0; S_low::Ts = 20.0, S_high::Ts = 20.0, is_integrated_power::Bool = true, basis_function::String = "SHO") where {Ts<:Real,T<:Real,Tnorm<:Real}
 
     f0 = f_min / S_low
     fM = f_max * S_high
@@ -298,7 +301,7 @@ This integral is obtained using Equation: 4.2.7.1.3 from the "Handbook of Mathem
     \int \dfrac{a\, {d}x}{(x/c)^4+1} =\dfrac{ac}{4\sqrt2} \left[\ln{\left(\dfrac{x^2+cx\sqrt2+c^2}{x^2-cx\sqrt2+c^2}\right)}+2\arctan{\left(\dfrac{cx\sqrt2}{c^2-x^2}\right)}\right]
 ```
 """
-function integral_sho(a, c, x)
+function integral_sho(a, c, x::T) where T
     norm = @. c .* a / (4√2)
     poly = @. (x^2 + √2c * x + c^2) / (x^2 - √2c * x + c^2)
     return sum(@. norm * (log.(poly) + 2atan.(c * √2 * x, (c^2 - x^2))))
@@ -315,7 +318,7 @@ The DRWCelerite basis function is defined as:
 ```
 
 """
-function integral_drwcelerite(a, c, x)
+function integral_drwcelerite(a, c, x::T) where T
     norm = a .* c / 3
     drw = atan.(x ./ c)
     poly = @. (x^2 + √3c * x + c^2) / (x^2 - √3c * x + c^2)
@@ -327,7 +330,7 @@ end
     integral_celerite(a, b, c, d, x)
 Computes the integral of the Celerite power spectrum:
 """
-function integral_celerite(a, b, c, d, x)
+function integral_celerite(a, b, c, d, x::T) where T
     num = c .^ 2 + (d .+ 2π * x) .^ 2
     den = c .^ 2 + (d .- 2π * x) .^ 2
     return (2a * (atan.(c, d - 2π * x) - atan.(c, d + 2π * x)) .+ b .* log.(num ./ den)) / 2π
@@ -338,7 +341,7 @@ end
 
 Computes the integral of the basis function between x₁ and x₂ for a given amplitude a and width c.
 """
-function integrate_basis_function(a, c, x₁, x₂, basis_function)
+function integrate_basis_function(a, c, x₁::T, x₂::T, basis_function::String) where T
     if basis_function == "SHO"
         return integral_sho(a, c, x₂) - integral_sho(a, c, x₁)
     elseif basis_function == "DRWCelerite"
@@ -353,7 +356,7 @@ end
 
 Computes the integral of a celerite power spectral density with coefficients (a,b,c,d) between x₁ and x₂.
 """
-function integrate_psd_feature(a, b, c, d, x₁, x₂)
+function integrate_psd_feature(a,b,c,d, x₁::T, x₂::T) where T
     return (integral_celerite(a, b, c, d, x₂) - integral_celerite(a, b, c, d, x₁))
 end
 

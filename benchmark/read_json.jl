@@ -21,14 +21,16 @@ function read_dictfromJson(package_name, rev)
     has_subcat = subkeys_mat[mask, 1]
     categ = [no_subcat..., has_subcat...]
     second_cat = [fill("", length(no_subcat))..., subkeys_mat[mask, 2]...]
-    for i in 1:length(categ)
-        first_label = categ[i]
+    for (i,first_label) in enumerate(categ)
         second_label = ""
+        println(i," ",first_label)
         if second_cat[i] == ""
             m = occursin.(first_label, keys) # mask the results
+            key_prefix =  "$(first_label)/"
         else
             second_label = second_cat[i]
             m = occursin.(first_label * "/" * second_label, keys)
+            key_prefix =  "$(first_label)/$(second_label)/"
         end
         println(first_label, " ", second_label)
         current_keys = keys[m]
@@ -47,11 +49,11 @@ function read_dictfromJson(package_name, rev)
 
             for (j, J) in enumerate(J_list)
                 for (n, N) in enumerate(N_list)
-                    key = "$(first_label)/$J/$N"
+                    key = "$(key_prefix)$J/$N"
                     ArrMean[j, n] = results[rev][key]["mean"] / 1.0e9 # convert to seconds
                     ArrMedian[j, n] = results[rev][key]["median"] / 1.0e9 # convert to seconds
-                    ArrPerc25[j, n] = results[rev][key]["25"] / 1.0e9 # convert to seconds
-                    ArrPerc75[j, n] = results[rev][key]["75"] / 1.0e9 # convert to seconds
+                    # ArrPerc25[j, n] = results[rev][key]["25"] / 1.0e9 # convert to seconds
+                    # ArrPerc75[j, n] = results[rev][key]["75"] / 1.0e9 # convert to seconds
                     ArrMemory[j, n] = results[rev][key]["memory"] / 1024^2 # convert to MegaBytes
                 end
             end
@@ -72,11 +74,11 @@ function read_dictfromJson(package_name, rev)
 
             for (j, J) in enumerate(J_list)
                 for (n, N) in enumerate(N_list)
-                    key = "$(first_label)/$(second_label)/$J/$N"
+                    key = "$(key_prefix)$J/$N"
                     ArrMean[j, n] = results[rev][key]["mean"] / 1.0e9 # convert to seconds
                     ArrMedian[j, n] = results[rev][key]["median"] / 1.0e9 # convert to seconds
-                    ArrPerc25[j, n] = results[rev][key]["25"] / 1.0e9 # convert to seconds
-                    ArrPerc75[j, n] = results[rev][key]["75"] / 1.0e9 # convert to seconds
+                    # ArrPerc25[j, n] = results[rev][key]["25"] / 1.0e9 # convert to seconds
+                    # ArrPerc75[j, n] = results[rev][key]["75"] / 1.0e9 # convert to seconds
                     ArrMemory[j, n] = results[rev][key]["memory"] / 1024^2 # convert to MegaBytes
                 end
             end
