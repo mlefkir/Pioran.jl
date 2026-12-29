@@ -373,8 +373,15 @@ function reverse_pass_cached(a, b, c, d, t::AbstractVector, y::AbstractVector, �
     ws = get_workspace(T, J, N)
     reset_workspace!(ws)
 
-    ℒ = forward_full!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2, ws.co_, ws.si_)
-
+    ℒ = 0.0
+    try
+        ℒ = forward_full!(ws.U, ws.V, ws.P, ws.D, ws.S_n, ws.S_n_ws, ws.z, ws.f, ws.g, ws.G_ws, ws.F_ws, a, b, c, d, t, y, σ2, ws.co_, ws.si_)
+    catch e
+        if isa(e, DomainError)
+            @warn "Non positive definite covariance"
+            return ntuple(_ -> -Inf, Val(8))
+        end
+    end
     # Copy y to pre-allocated buffer (avoids allocation)
     ws.y_copy .= y
 

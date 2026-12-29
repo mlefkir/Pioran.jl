@@ -24,14 +24,14 @@ See [Foreman-Mackey et al. (2017)](https://ui.adsabs.harvard.edu/abs/2017AJ....1
     # initialise matrices and vectors
     # it is faster to access the columns
 
-    begin
+    @inbounds begin
         D[1] = suma + σ2[1]
         dn = D[1]
         buff = 1.0 / dn
         τ1 = τ[1]
 
         # initialise first row
-        @simd for j in 1:J
+        for j in 1:J
             co = cos(d[j] * τ1)
             si = sin(d[j] * τ1)
 
@@ -42,14 +42,14 @@ See [Foreman-Mackey et al. (2017)](https://ui.adsabs.harvard.edu/abs/2017AJ....1
             U[2j-1, 1] = a[j] * co + b[j] * si
         end
 
-        @inbounds for n in 2:N
+        for n in 2:N
 
             s = 0.0
             τn = τ[n]
             dτ = τn - τ[n-1]
 
             # initialise the U,V and ϕ matrices
-            @simd for j in 1:J
+            for j in 1:J
                 co = cos(d[j] * τn)
                 si = sin(d[j] * τn)
                 ec = exp(-c[j] * dτ)
@@ -93,7 +93,7 @@ See [Foreman-Mackey et al. (2017)](https://ui.adsabs.harvard.edu/abs/2017AJ....1
             dn = suma + σ2[n] - s
             D[n] = dn
             # update V ( which is W in the paper )
-            @simd for j in 1:R
+            for j in 1:R
                 V[j, n] /= dn
             end
         end
@@ -222,8 +222,16 @@ function logl(a, b, c, d, τ, y, σ2)
     init_semi_separable!(a, b, c, d, τ, σ2, V, D, U, ϕ, S_n)
 
     z = Vector{T}(undef, N)
+    logdetD = 0.0
+    try
+        logdetD = solve_prec!(z, y, U, V, D, ϕ)
 
-    logdetD = solve_prec!(z, y, U, V, D, ϕ)
+    catch e
+        if isa(e, DomainError)
+            @warn "Non positive definite covariance"
+            return -Inf
+        end
+    end
     return -logdetD / 2 - N * log(2π) / 2 - y'z / 2
 end
 
