@@ -7,6 +7,8 @@ using FiniteDifferences
 using Random
 using DelimitedFiles
 using Mooncake
+using Enzyme
+using DifferentiationInterface
 
 fdm = central_fdm(5, 1)
 
@@ -129,6 +131,31 @@ function test_mooncake_integration(J, N, seed,data)
 
     return abs.(𝓛-val), err_a, err_b, err_c, err_d
 end
+
+"""
+    test_enzyme_integration(J, N, seed, data)
+
+Compare AutoEnzyme and AutoMooncake backends via DifferentiationInterface
+on Pioran.logl. Returns (val_diff, grad_maxdiff) between the two backends.
+"""
+function test_enzyme_integration(J, N, seed, data)
+    rng = Xoshiro(seed)
+    a, b, c, d = generate_params(rng, J)
+
+    t, y, yerr = data[1:N, 1], data[1:N, 2], data[1:N, 3]
+    σ2 = yerr .^ 2
+    pars = vcat(a, b, c, d)
+    ll(x) = Pioran.logl(x[1:J], x[(J+1):2J], x[(2J+1):3J], x[(3J+1):4J], t, y, σ2)
+
+    en_val, en_grad = DifferentiationInterface.value_and_gradient(ll, AutoEnzyme(), pars)
+    mc_val, mc_grad = DifferentiationInterface.value_and_gradient(ll, AutoMooncake(), pars)
+
+    val_diff = abs(en_val - mc_val)
+    grad_maxdiff = maximum(abs.(en_grad .- mc_grad))
+
+    return val_diff, grad_maxdiff, en_val, mc_val
+end
+
 @testset "grad_likelihood" begin
     @testset "large J" begin
         for J in [1, 2, 4, 8, 16, 24, 32]
@@ -160,6 +187,18 @@ end
             end
         end
     end
+
+    @testset "Enzyme integration (AutoEnzyme vs AutoMooncake)" begin
+        for J in [1, 4, 8]
+            for N in [128, 256]
+                val_diff, grad_maxdiff, en_val, mc_val = test_enzyme_integration(J, N, J*J+N+450, data)
+                @test isapprox(val_diff, 0; atol=1e-10, rtol=1e-10)
+                @test isapprox(grad_maxdiff, 0; atol=1e-10, rtol=1e-10)
+                Pioran.clear_workspace_cache()
+            end
+        end
+    end
+
     @testset "Large N" begin
         # Larger N correctness (using smaller J where FD is tractable)
         for J in [1, 2, 4]
@@ -174,6 +213,27 @@ end
             end
         end
     end
+
+    # @testset "Enzyme benchmark (vs Mooncake)" begin
+    #     J, N = 4, 100
+    #     rng = Xoshiro(42)
+    #     a, b, c, d = generate_params(rng, J)
+    #     t, y, yerr = data[1:N, 1], data[1:N, 2], data[1:N, 3]
+    #     σ2 = yerr .^ 2
+    #     pars = vcat(a, b, c, d)
+    #     ll(x) = Pioran.logl(x[1:J], x[(J+1):2J], x[(2J+1):3J], x[(3J+1):4J], t, y, σ2)
+
+    #     # Warmup
+    #     DifferentiationInterface.value_and_gradient(ll, AutoEnzyme(), pars)
+    #     DifferentiationInterface.value_and_gradient(ll, AutoMooncake(), pars)
+
+    #     en_b = @benchmark DifferentiationInterface.value_and_gradient($ll, AutoEnzyme(), $pars) samples=3
+    #     mc_b = @benchmark DifferentiationInterface.value_and_gradient($ll, AutoMooncake(), $pars) samples=3
+
+    #     speedup = minimum(mc_b).time / minimum(en_b).time
+    #     @show speedup median(en_b) median(mc_b)
+    #     Pioran.clear_workspace_cache()
+    # end
 
 end
 

@@ -14,5 +14,5 @@ using Test
     include("test_carma.jl")
     include("test_plots.jl")
     include("test_mean.jl")
-
+    include("test_turing.jl")
 end
