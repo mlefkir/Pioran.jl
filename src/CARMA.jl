@@ -95,9 +95,9 @@ This means that for an odd order autoregressive polynomial p, the last root is r
 - `norm::Real`: the 'variance' of the process
 - `is_integrated_power::Bool`: See CARMA type
 """
-function CARMA_celerite_coefs(p::Int64, rα::Vector{Trα}, β::Vector{Tβ}, norm::Tb, is_integrated_power::Bool) where {Trα <: Complex, Tβ <: Real, Tb <: Real}
+function CARMA_celerite_coefs(p::Int64, rα::Vector{Trα}, β::Vector{Tβ}, norm::Tb, is_integrated_power::Bool) where {Trα <: Complex, Tβ <: Real, Tb <: Float64}
 
-    T = eltype(β)
+    T = Tb
     # check if the last root is real
 
     if p % 2 == 0
